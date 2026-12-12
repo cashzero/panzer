@@ -25,19 +25,23 @@ copies, iteration captures and reproducible checks are now in
 
 The rework corrects the tall welded hull, sloping rear engine deck, rounded differential housing, small driver hoods, low-bustle casting, wide rotor shield and short M3 barrel. The horizontal muzzle ends near the hull nose (world Z 2.95); `muzzleDistance` is measured from the gun pivot, not from the hull origin. Each side has three paired-wheel VVSS bogies, high return rollers and a continuous narrow track.
 
-The roof M2 is retained as an optional-equipment visual detail and is not present in the main drawing. Cast shapes, spring units and collision boxes remain game-scale approximations, not a manufacturing reconstruction. Existing weapon, mobility, traverse, health and armor-thickness values are unchanged; armor box geometry follows the revised surfaces and consequently changes hit coverage.
+The roof M2 is retained as an optional-equipment visual detail and is not present in the main drawing. Cast shapes, spring units and collision boxes remain game-scale approximations. The December 2026 visual pass keeps the existing collision geometry and gameplay settings.
 
-Three subsequent orthographic calibration passes correct the turret fore/aft
-datum, hatch handedness and diameter, upper hull depth and width, deck/ring
-height, differential housing, 1.50 m VVSS bogie pitch and 0.830 m paired-wheel
-spacing. Circular 508 mm wheels meet the inner track run. The turret roof is
+The latest [four-view comparison](../../../docs/references/sherman/README.md)
+also checks proportions against OpenPF vehicle 081. The revised tracks follow
+the wheels around the ends and use a 1.50 m VVSS bogie pitch and 0.890 m
+paired-wheel spacing. Circular 508 mm wheels meet the inner track run.
+The turret has a flat rear wall, a ledge under the aerial and a split hatch.
+Revised crew hoods, lamp guards, engine covers and tools follow the plan view.
+The turret roof is
 2.75 m above datum, the main deck 1.98 m and gun axis 2.295 m. A shallow rear
 stowage rack originally replaced the solid rear panel; that unsupported rack
 has since been removed. Engine-side armor boxes follow the
 sloping deck and inherit the existing side thickness.
 
 Run `node docs/references/sherman/capture.mjs after` with Vite/Playwright available,
-then `npx tsx docs/references/sherman/verify.ts`. All 26 measured scan landmarks
-pass (mean error 2.30 px; maximum 8.32 px), alongside schema, wheel contact,
+then `npx tsx docs/references/sherman/verify.ts` with the baseline bounds in place.
+All 45 measured scan landmarks pass (mean error 1.18 px, maximum 8.32 px),
+alongside schema, wheel contact,
 hull continuity and muzzle alignment checks. Captures include four orthographic
 views, front/rear oblique views and elevation/depression/traverse checks.

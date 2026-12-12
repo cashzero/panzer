@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {validateTankDraft} from '../../../src/tank-editor/validation';
-import type {TankModelSpec,TankSpec} from '../../../src/tanks/core/types';
+import type {ModelNode,TankModelSpec,TankSpec} from '../../../src/tanks/core/types';
 import model from '../../../src/tanks/sherman/model.json';
 import tank from '../../../src/tanks/sherman/tank.json';
 const issues=validateTankDraft(tank as TankSpec,model as TankModelSpec,'sherman');
 assert.equal(issues.filter(i=>i.severity==='error').length,0,JSON.stringify(issues));
+function checkVertices(node:ModelNode) {
+  if(node.type==='polyhedron') {
+    for(const v of node.vertices) assert.ok(v.length===3 && v.every(Number.isFinite),node.id+' invalid vertex '+JSON.stringify(v));
+  } else if(node.type==='group') node.children.forEach(checkVertices);
+  else if(node.type==='repeat'||node.type==='mirror') checkVertices(node.child);
+}
+Object.values((model as TankModelSpec).slots).flat().forEach(checkVertices);
 type Bounds=Record<string,{min:number[],max:number[]}>;
 const read=(name:string):Bounds=>JSON.parse(fs.readFileSync(new URL(name,import.meta.url),'utf8'));
 const before=read('before-bounds.json'),after=read('after-bounds.json');
@@ -40,12 +47,40 @@ const landmarks:[string,number,(b:Bounds)=>number][]=[
  ['Front: upper hull width',407,b=>width(b,'m4-welded-upper-hull',0)*150],
  ['Front: turret width',311,b=>width(b,'d50878-low-bustle-casting',0)*150],
  ['Front: track outside span',393,b=>(b['right-continuous-track'].max[0]-b['left-continuous-track'].min[0])*150],
+ ['Side: road wheel 2',429,b=>618-center(b,'left-bogie-0-wheel-hub--1',2)*150],
+ ['Side: road wheel 3',520,b=>618-center(b,'left-bogie-1-wheel-hub-1',2)*150],
+ ['Side: road wheel 4',654,b=>618-center(b,'left-bogie-1-wheel-hub--1',2)*150],
+ ['Side: road wheel 5',745,b=>618-center(b,'left-bogie-2-wheel-hub-1',2)*150],
+ ['Side: rear mudguard end',1083,b=>618-b['left-rear-mudflap'].min[2]*150],
+ ['Side: aerial tip',41,b=>582-b['antenna-whip'].max[1]*150],
+ ['Side: access flap centre',682,b=>618-center(b,'left-pistol-port',2)*150],
+ ['Top: crew hatch lateral',827,b=>907+center(b,'left-small-crew-hatch',0)*151],
+ ['Top: crew hatch longitudinal',398,b=>626-center(b,'left-small-crew-hatch',2)*151],
+ ['Top: hatch periscope lateral',805,b=>907+center(b,'commander-periscope',0)*151],
+ ['Top: hatch periscope longitudinal',676,b=>626-center(b,'commander-periscope',2)*151],
+ ['Top: engine access cover rear edge',997,b=>626-b['radial-engine-rear-deck'].min[2]*151],
+ ['Top: engine inlet rear edge',859,b=>626-b['rear-deck-inlet'].min[2]*151],
+ ['Top: filler centre',803,b=>626-center(b,'left-fuel-filler',2)*151],
+ ['Front: light centres span',284,b=>(center(b,'right-headlamp-lens',0)-center(b,'left-headlamp-lens',0))*150],
+ ['Front: light height',1509,b=>1736-center(b,'left-headlamp-lens',1)*150],
+ ['Front: tow lug centres span',123,b=>(center(b,'right-front-tow-lug',0)-center(b,'left-front-tow-lug',0))*150],
+ ['Rear: tow eye centres span',151,b=>(center(b,'right-rear-tow-eye',0)-center(b,'left-rear-tow-eye',0))*150],
+ ['Rear: track ground line',1736,b=>1736-b['left-batched-track-shoes'].min[1]*150],
 ];
 for(const [name,ref,f]of landmarks)assert.ok(Math.abs(f(after)-ref)<=12,`${name}: ${f(after)} vs ${ref}`);
-assert.ok(Math.abs(width(after,'left-bogie-0-tire-1',1)-.508)<1e-5,'508 mm wheel diameter');
-assert.ok(Math.abs(width(after,'left-bogie-0-tire-1',2)-.508)<1e-5,'Wheel must remain circular');
+for(const [side,nodes] of [['left',model.slots.tracksLeft],['right',model.slots.tracksRight]] as const){
+  const track=nodes.find(n=>n.id===side+'-continuous-track');
+  assert.ok(track?.shape?.holes?.[0]);
+  const inner=track.shape.holes[0];
+  const groundY=Math.min(...inner.map(p=>p[1]));
+  assert.ok(Math.abs(after[side+'-batched-track-shoes'].min[1])<1e-5,side+' pads on ground');
+  for(let i=0;i<3;i++)for(const end of [-1,1]){
+    const id=side+'-bogie-'+i+'-tire-'+end;
+    for(const axis of [1,2])assert.ok(Math.abs(width(after,id,axis)-.508)<1e-5,id+' circular 508 mm wheel');
+    assert.ok(Math.abs(after[id].min[1]-groundY)<1e-5,id+' touches belt');
+  }
+}
 assert.ok(Math.abs(after['plain-75mm-muzzle'].max[2]-(tank.mounts.turretOffset[2]+tank.mounts.gunPivotOffset[2]+tank.mounts.muzzleDistance))<1e-5,'Muzzle spawn aligned to bore exit');
-assert.ok(Math.abs(after['left-bogie-0-tire-1'].min[1]-.098)<1e-5,'Wheel contacts inner track ground run');
 assert.ok(after['lower-hull-tub'].max[1]>=after['m4-welded-upper-hull'].min[1],'Hull sections must join');
 const errors=(b:Bounds)=>landmarks.map(([,ref,f])=>Math.abs(f(b)-ref));
 const mean=(xs:number[])=>xs.reduce((a,b)=>a+b,0)/xs.length;

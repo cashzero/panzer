@@ -7,13 +7,15 @@ The separate `sherman_a2_76` model is outside this change.
 
 ## Sources
 
-Downloaded and inspected on 2026-09-20:
+Originally checked on 2026-09-20. Both drawings were downloaded again and
+inspected on 2026-12-13.
 
 - [D. P. Dyer (1978), M4 four-view drawing, via OnWar](https://www.onwar.com/wwii/tanks/usa/us011m4p.html):
   [original image](https://www.onwar.com/wwii/tanks/usa/us011m4.jpg), saved as
   `m4-dyer.jpg` (1200 × 1800). Main side/plan/front/rear proportion reference.
 - [Kohs M4 drawing](https://www.kohs.com/Military_Site/Military_Images/M4_Sherman/M4_Tank_GOD_9_23_11.jpg),
-  saved as `m4-kohs.jpg`; secondary visual cross-check of variant and silhouette.
+  saved as `m4-kohs.jpg` (800 × 425). Its side view faces right. It provides
+  a second check of the hoods, track run, roof and rear deck.
 - [OnWar M4 data](https://www.onwar.com/wwii/tanks/usa/us011m4.html):
   5.89 m hull, 2.62 m width and 421 mm tracks. These are scale checks, not a
   reason to stretch a drawing independently along its horizontal/vertical axes.
@@ -22,7 +24,25 @@ Reference images retain their original attribution and are research material,
 not textures used by the game. No manufacturing accuracy or redistribution
 license is implied.
 
-## Calibration and iterations
+## 2026-12-13 visual refinement
+
+The starting point was `1c6a6b4`, including the previously calibrated hull
+and subsequent turret-ring and mantlet corrections. The M4 entry in OpenPF
+(`apps/web/public/assets/placeholder/vehicles/081.gltf`, with the corresponding
+`081.json`) was used as a separate silhouette check. Its placeholder uses
+different units. Ratios use the main hull length in each model independently.
+
+| Proportion | OpenPF 081 | This model |
+|---|---:|---:|
+| Hull width / length | 294 / 640 = 45.9% | 2.68 / 5.82 = 46.0% |
+| Turret width / hull length | 230 / 640 = 35.9% | 2.08 / 5.82 = 35.7% |
+| First-to-last wheel centre span / hull length | 424 / 640 = 66.3% | 3.89 / 5.82 = 66.8% |
+
+The OpenPF hull and turret figures use the position accessor bounds for
+`hull` and `turret`. The wheel span uses the longitudinal midpoints of
+`wheel_L0` and `wheel_L5`. The game hull span runs from the differential
+housing nose to the rear edge of the upper hull, excluding attachments.
+All new geometry is authored locally from the drawing and existing parts.
 
 The fixture uses the actual `ParametricTankRenderer`. Cameras stay unchanged
 between the baseline and all corrected captures: 150 px/m for side/front/rear,
@@ -30,17 +50,14 @@ between the baseline and all corrected captures: 150 px/m for side/front/rear,
 The scan has line weight and small cross-view inconsistencies. A 12 pixel
 (about 80 mm) landmark tolerance is used for game-scale shape verification.
 
-1. `before.png`: original model. Turret and foremost running gear too far
-   forward/back respectively; commander hatch handedness wrong; VVSS bogies
-   and paired wheels too close together; upper hull overly deep.
-2. `iteration-1.png`: moved turret to its ring datum, corrected gun reach,
-   bogie/wheel positions, sprocket and track contour, hatch handedness, turret
-   bustle and the shallow external stowage rack.
-3. `iteration-2.png`: corrected hull width and hatch diameter/position, roof
-   fittings and wheel/track ground contact.
-4. `after.png`: corrected hull side depth, glacis junction, roof/ring height,
-   rear deck slope, differential housing and connected fenders. Gun axis,
-   muzzle and turret roof retain their calibrated world positions.
+1. `before.png` shows the September calibration, with angular track ends,
+   featureless wheel faces, a rounded tail in plan and displaced fittings.
+2. `iteration-1.png` uses tangents between wheel circles, 84 batched pads
+   per side, webbed wheels, visible guide links and connected VVSS supports.
+3. `iteration-2.png` adds the squarer rear casting, roof ledge, aerial socket,
+   split hatch, periscopes and side access flap.
+4. `after.png` adds the crew hoods and hatch surrounds, front vents, arched
+   headlight guards, fenders, deck tools, intake, engine doors and tow eyes.
 
 `after-model.png` is the model without the overlay. `front-quarter.png` and
 `rear-quarter.png` show oblique orthographic views in the game paint color.
@@ -48,22 +65,26 @@ The scan has line weight and small cross-view inconsistencies. A 12 pixel
 respectively. The roof M2 is retained optional equipment absent from Dyer's
 drawing; it is excluded from vehicle-height comparisons.
 
-[`measurements.md`](measurements.md): 26/26 landmarks pass; mean residual
-27.45 → 2.30 px, maximum final residual 8.32 px. Measurements are collected
-from actual world bounds of 292 rendered nodes, not a separate proxy model.
+[`measurements.md`](measurements.md) compares 45 landmarks on the same
+baseline and final captures (287 and 322 named bounds). All 45 pass. The
+mean absolute residual falls from 11.71 to 1.18 px. The largest remaining
+residual is 8.32 px in plan hull width. The upper hull was kept at its
+previous width given the different front and plan outlines in the scan.
+The 19 additional checks include the aerial tip, which originally projected
+above the frame. These averages are for selected points, not every pixel.
 The checks also cover 508 mm circular wheels, wheel/track contact, hull section
 continuity, schema validity and rendered muzzle/spawn alignment. Fine casting,
 wheel spokes, sheet-metal and accessory details remain approximations.
 
 Final key dimensions: upper hull width 2.68 m, track outside width 2.621 m,
-421 mm tracks, 508 mm wheels, 1.50 m bogie pitch, 0.830 m paired-wheel spacing,
+421 mm tracks, 508 mm wheels, 1.50 m bogie pitch, 0.890 m paired-wheel spacing,
 1.98 m main hull deck, 2.00 m turret mount, 2.75 m turret roof, 2.295 m gun axis,
 and level muzzle at Z=2.95 m. Dimensions exclude the roof MG and antenna.
 
-Armor OBBs follow the revised surfaces. Twelve short engine-side OBBs inherit
-the existing 50 mm side value and follow the sloping deck within about 35 mm.
-Weapon, mobility, traverse, health and existing armor-thickness values are
-unchanged; geometric hit coverage necessarily changes.
+The December pass only updates the render model. It preserves `tank.json`,
+including the existing approximate collision boxes, and the gun slot.
+The merged and authored render paths were checked at near and far range
+and in the destroyed state using `docs/perf/merge-qa.html?tank=sherman`.
 
 ## Reproduce
 
@@ -83,8 +104,10 @@ npm run lint
 npm run build
 ```
 
-Always capture before verifying so the bounds match the current model. These
-fixtures are development-only and are not production Vite entry points.
-`calibrate.mjs` documents the migration and requires **original** model/spec
-inputs. Baseline: commit `7e9d4b2db8cf479ee9b8b092a67598d8af398a92`,
-`src/tanks/sherman/model.json` and `src/tanks/sherman/tank.json`.
+Use a separate checkout of `1c6a6b4` to capture `before` with the same
+drawing. Copy its `before-bounds.json` into this directory before verifying.
+Run `node docs/references/sherman/refine.mjs build/m4.json 3` from the
+repository root with an existing output directory to reproduce the model.
+Pass 1 and 2 generate the intermediate versions. The script reads the
+baseline with Git or accepts a saved baseline model path after the pass.
+The older `calibrate.mjs` records the September migration from `7e9d4b2`.
