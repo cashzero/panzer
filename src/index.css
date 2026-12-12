@@ -1101,6 +1101,36 @@ select:focus-visible {
   font-weight: 600;
 }
 
+.reload-status {
+  display: grid;
+  gap: 4px;
+  color: var(--brass-light);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.breech-loading {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+
+/* Engraved in tenths like the hull gauge; brass while the loader works, green once the gun is ready. */
+.reload-track {
+  height: 6px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(44, 49, 42, 0.9) calc(10% - 1px) 10%),
+    #1c201a;
+}
+
+.reload-fill {
+  height: 100%;
+  background-color: var(--brass-light);
+}
+
+.reload-status.is-ready { color: #a9bf78; }
+.reload-status.is-ready .reload-fill { background-color: #a9bf78; }
+
 .track-damage {
   position: absolute;
   z-index: 12;

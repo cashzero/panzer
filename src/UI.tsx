@@ -1,4 +1,4 @@
-import { useGameStore, isCommandable } from './store';
+import { useGameStore, isCommandable, playerReloadStartedAt } from './store';
 import { useShallow } from 'zustand/react/shallow';
 import { BattleDebrief } from './BattleDebrief';
 import { useEffect, useState } from 'react';
@@ -9,6 +9,112 @@ import { ArmourSymbol } from './screens/menuParts';
 import { GunnerSight } from './GunnerSight';
 
 
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+/** Progress of `p` through the stage [from, to], eased, clamped to 0..1. */
+const stage = (p: number, from: number, to: number) => smooth(Math.min(1, Math.max(0, (p - from) / (to - from))));
+
+// Projectile colours of the loaded type: AP black shot, APC with its ballistic cap, HE olive shell with a yellow band.
+const ROUND_COLOURS: Record<AmmoType, { head: string; band: string }> = {
+  AP: { head: '#24261f', band: '#d9dbd2' },
+  APC: { head: '#24261f', band: '#c2a45e' },
+  HE: { head: '#56643b', band: '#d8c048' },
+};
+
+/**
+ * The loader at work, drawn from the reload progress (0 = just fired, 1 = ready): the sliding breech
+ * block drops and throws out the spent case, the next round comes up from the rack onto the tray,
+ * is rammed into the chamber, and the block closes on it.
+ */
+function BreechLoading({ progress, ammoType }: { progress: number; ammoType: AmmoType }) {
+  const open = progress >= 1 ? 0 : stage(progress, 0, 0.08) * (1 - stage(progress, 0.86, 0.96));
+  const eject = stage(progress, 0.06, 0.3);
+  const drop = stage(progress, 0.18, 0.3);
+  const lift = stage(progress, 0.24, 0.52);
+  const ram = stage(progress, 0.54, 0.84);
+  const colours = ROUND_COLOURS[ammoType];
+  const round = (x: number, y: number, opacity: number, spent: boolean) => (
+    <g transform={`translate(${x} ${y})`} opacity={opacity}>
+      <rect x="0" y="-3.5" width="26" height="7" fill={spent ? '#8a7440' : '#c2a45e'} />
+      <rect x="0" y="-4.2" width="2" height="8.4" fill={spent ? '#6f5d33' : '#a8894a'} />
+      {!spent && (
+        <>
+          <path d="M26 -3.5 H33 Q39 -3.5 41 0 Q39 3.5 33 3.5 H26 Z" fill={colours.head} />
+          <rect x="28" y="-3.5" width="2" height="7" fill={colours.band} />
+        </>
+      )}
+    </g>
+  );
+  return (
+    <svg className="breech-loading" viewBox="0 0 132 30" aria-hidden="true">
+      {/* loading tray */}
+      <rect x="4" y="19" width="72" height="2" fill="#6b7568" />
+      {/* spent case: out of the chamber once the block drops, back along the tray and down */}
+      {progress < 1 && drop < 1 && round(84 - eject * 82, 15 + drop * 12, 1 - drop, true)}
+      {/* next round: up from the rack, then rammed home (it disappears into the breech ring) */}
+      {progress < 1 && lift > 0 && round(6 + ram * 76, 15 + (1 - lift) * 14, lift, false)}
+      {/* barrel and breech ring */}
+      <rect x="104" y="11" width="28" height="8" fill="#3f4a42" stroke="#9aa59a" strokeWidth="1" />
+      <rect x="82" y="3" width="24" height="24" fill="#20271f" stroke="#9aa59a" strokeWidth="1" />
+      <rect x="82" y="11" width="24" height="8" fill="#080a08" />
+      {/* vertical sliding breech block */}
+      <rect x="77" y={3 + open * 15} width="7" height="24" fill="#7d8a80" stroke="#b8c0b4" strokeWidth="1" />
+    </svg>
+  );
+}
+
+function ReloadIndicator() {
+  const [progress, setProgress] = useState(1);
+  const [burstRemaining, setBurstRemaining] = useState(0);
+  const [magazineRounds, setMagazineRounds] = useState(0);
+  const [magazineSize, setMagazineSize] = useState(0);
+  const ammoType = useGameStore((state) => state.ammoType);
+
+  useEffect(() => {
+    let animationFrameId: number;
+
+    const updateProgress = () => {
+      const store = useGameStore.getState();
+      const def = getTankDef(store.playerTank.tankType);
+
+      setBurstRemaining(store.playerBurstRemaining);
+      setMagazineRounds(store.playerMagazineRounds);
+      setMagazineSize(def.automaticMagazineSize ?? 0);
+      setProgress(Math.min(1, Math.max(0, (Date.now() - playerReloadStartedAt(store)) / Math.max(1, def.reloadTime))));
+      animationFrameId = requestAnimationFrame(updateProgress);
+    };
+
+    updateProgress();
+
+    return () => cancelAnimationFrame(animationFrameId);
+  }, []);
+
+  const isBursting = burstRemaining > 0;
+  const isAutomatic = magazineSize > 0;
+  const isReloadingMagazine = isAutomatic && magazineRounds === 0 && progress < 1;
+  const isReady = progress >= 1 && !isBursting && !isReloadingMagazine;
+  const label = isBursting
+    ? `Firing, ${burstRemaining} left`
+    : isReloadingMagazine
+      ? `Loading magazine`
+      : isAutomatic
+        ? `Ready, ${magazineRounds} of ${magazineSize}`
+        : isReady
+          ? 'Ready to fire'
+          : `Loading ${ammoType}`;
+  // A magazine gun that still has rounds shows what is left in it rather than a reload.
+  const barFill = isAutomatic && !isReloadingMagazine && magazineRounds > 0 ? magazineRounds / magazineSize : progress;
+
+  return (
+    <div className={`reload-status ${isReady ? 'is-ready' : 'is-cycling'}`}>
+      <BreechLoading progress={isBursting ? 0 : progress} ammoType={ammoType} />
+      <div className="reload-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(barFill * 100)}>
+        <div className="reload-fill" style={{ width: `${barFill * 100}%` }} />
+      </div>
+      <span>{label}</span>
+    </div>
+  );
+}
 
 /** Bottom-right ammo selector: one chip per round type, the loaded one lit. */
 function AmmoSelector() {
@@ -28,6 +134,7 @@ function AmmoSelector() {
           <span>{type}</span>
         </div>
       ))}
+      <ReloadIndicator />
     </div>
   );
 }

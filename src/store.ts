@@ -204,6 +204,8 @@ interface GameState {
   messages: { id: string; text: string; color: string; time: number }[];
   ammoType: AmmoType;
   lastFireTime: number;
+  /** When the player last changed ammunition: the loaded round comes out and a full reload starts. */
+  ammoSwitchTime: number;
   viewMode: 'third-person' | 'gunner';
   isMapMode: boolean;
   selectedAllyId: string | null;
@@ -539,6 +541,11 @@ function updateTankTrackRepairState(tank: TankData, dtMs: number, now: number, i
   return { nextTank, events };
 }
 
+/** Start of the player's current reload: the last shot or the last change of ammunition. */
+export function playerReloadStartedAt(state: Pick<GameState, 'lastFireTime' | 'ammoSwitchTime'>): number {
+  return Math.max(state.lastFireTime, state.ammoSwitchTime);
+}
+
 function getInitialMagazineRounds(tankType: string): number {
   return getTankDef(tankType).automaticMagazineSize ?? 0;
 }
@@ -605,6 +612,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   messages: [],
   ammoType: 'AP',
   lastFireTime: 0,
+  ammoSwitchTime: 0,
   viewMode: 'third-person',
   isMapMode: false,
   selectedAllyId: null,
@@ -799,6 +807,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       selectedAllyId: null,
       gameScreen: 'playing',
       ammoType: 'AP',
+      ammoSwitchTime: 0,
       playerBurstRemaining: 0,
       playerBurstNextFireTime: 0,
       playerMagazineRounds: getInitialMagazineRounds(player.tankType),
@@ -839,6 +848,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       enemySideSpotting: buildSpottingMap([newTank, ...get().allies]),
       gameScreen: 'playing',
       ammoType: 'AP',
+      ammoSwitchTime: 0,
       playerBurstRemaining: 0,
       playerBurstNextFireTime: 0,
       playerMagazineRounds: getInitialMagazineRounds(tankType),
@@ -888,9 +898,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (playerDef.weapons.APC) available.push('APC');
     if (playerDef.weapons.HE) available.push('HE');
     if (available.length <= 1) return;
+    // The round in the breech (or the magazine on the gun) is taken out and the new type loaded,
+    // so the reload starts over and any burst in progress stops.
     set((state) => {
       const idx = available.indexOf(state.ammoType);
-      return { ammoType: available[(idx + 1) % available.length] };
+      return {
+        ammoType: available[(idx + 1) % available.length],
+        ammoSwitchTime: Date.now(),
+        playerBurstRemaining: 0,
+        playerBurstNextFireTime: 0,
+        ...(playerDef.automaticMagazineSize ? { playerMagazineRounds: 0, playerNextFireTime: 0 } : {}),
+      };
     });
   },
   toggleViewMode: () => set((state) => ({ viewMode: state.viewMode === 'third-person' ? 'gunner' : 'third-person' })),

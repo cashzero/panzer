@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { useGameStore, type AmmoType, type TankData } from './store';
+import { useGameStore, playerReloadStartedAt, type AmmoType, type TankData } from './store';
 import { getTankDef } from './tanks/registry';
 import type { TankDefinition } from './tanks/types';
 import { audioManager, toAudioVec3 } from './audio';
@@ -78,12 +78,12 @@ function fireOneRound(tank: TankData, def: TankDefinition, ammoType: AmmoType): 
 export function fireTank(): void {
   const now = Date.now();
   const store = useGameStore.getState();
-  const lastFireTime = store.lastFireTime;
+  const reloadStartedAt = playerReloadStartedAt(store);
   const state = store.playerTank;
   const playerDef = getTankDef(state.tankType);
 
   // Don't fire if still reloading or mid-burst
-  if (now - lastFireTime < playerDef.reloadTime) return;
+  if (now - reloadStartedAt < playerDef.reloadTime) return;
   if (store.playerBurstRemaining > 0) return;
 
   if (state.destroyed) return;
@@ -94,7 +94,7 @@ export function fireTank(): void {
     let roundsAvailable = store.playerMagazineRounds;
 
     if (roundsAvailable <= 0) {
-      if (now - lastFireTime < playerDef.reloadTime) return;
+      if (now - reloadStartedAt < playerDef.reloadTime) return;
       roundsAvailable = playerDef.automaticMagazineSize;
     }
 

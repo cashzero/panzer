@@ -13,7 +13,7 @@ import { ImpactDecals } from './rendering/ImpactDecals';
 import { TrackMarks } from './rendering/TrackMarks';
 import { EnemyAI, IndependentAllyAI } from './EnemyAI';
 import { AllyAI } from './AllyAI';
-import { useGameStore, AmmoType } from './store';
+import { useGameStore, AmmoType, playerReloadStartedAt } from './store';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_CONFIG } from './config';
 import { getTerrainHeight } from './Terrain';
@@ -24,7 +24,7 @@ import { getTankDef } from './tanks/registry';
 import { computeTerrainOrientation, computeTrackMovement, updateGunSway, computeEngineState, computeBodyRock, computeTrackTargets, accelerateTrackSpeeds, computeDriveTrackSpeeds, limitTrackYawRate } from './tankPhysics';
 import { useInput } from './useInput';
 import { fireTank, updatePlayerBurst } from './firing';
-import { computeTurretAiming } from './turretAiming';
+import { computeTurretAiming, GUN_LAID_TOLERANCE, GUN_SETTLE_TIME, GUN_STILL_RATE } from './turretAiming';
 import { computeAimGunPivotWorld, computeAimPoint } from './aimPoint';
 import { updateCamera } from './CameraController';
 import { Trees, Understory } from './TreeRenderer';
@@ -127,8 +127,9 @@ function AudioSync() {
     // The breech closes on a fresh round as the reload completes. Magazine
     // and burst guns are left out: their clatter is part of the firing.
     if (!state.playerTank.destroyed && !playerDef.automaticMagazineSize && !playerDef.burstCount) {
-      if (state.lastFireTime > 0 && state.lastFireTime !== loading.current && Date.now() - state.lastFireTime < playerDef.reloadTime) {
-        loading.current = state.lastFireTime;
+      const reloadStartedAt = playerReloadStartedAt(state);
+      if (reloadStartedAt > 0 && reloadStartedAt !== loading.current && Date.now() - reloadStartedAt < playerDef.reloadTime) {
+        loading.current = reloadStartedAt;
       }
       if (loading.current !== null && Date.now() - loading.current >= playerDef.reloadTime) {
         loading.current = null;
@@ -204,6 +205,8 @@ function PlayerController() {
   const hullYawRate = useRef(0);
   // Smoothed height of the third-person orbit centre.
   const cameraAnchorY = useRef<number | null>(null);
+  // How long the gun has been laid on the held left-button aim and not moving.
+  const gunSettledFor = useRef(0);
 
   useFrame((state, frameDelta) => {
     // A long frame (tab switch, hitch) is simulated as a short one instead of teleporting the tank.
@@ -216,8 +219,11 @@ function PlayerController() {
 
     const playerDef = getTankDef(player.tankType);
 
-    const throttle = (input.keys.current['KeyW'] ? 1 : 0) - (input.keys.current['KeyS'] ? 1 : 0);
-    const steering = (input.keys.current['KeyA'] ? 1 : 0) - (input.keys.current['KeyD'] ? 1 : 0);
+    // X brakes as in OpenPF: drive commands are dropped and the tracks slow four times as hard.
+    const braking = !!input.keys.current['KeyX'];
+    const throttle = braking ? 0 : (input.keys.current['KeyW'] ? 1 : 0) - (input.keys.current['KeyS'] ? 1 : 0);
+    const steering = braking ? 0 : (input.keys.current['KeyA'] ? 1 : 0) - (input.keys.current['KeyD'] ? 1 : 0);
+    const deceleration = playerDef.deceleration * (braking ? GAME_CONFIG.tank.drive.brakeDecelerationScale : 1);
 
     const trackDestroyed = player.trackDestroyed ?? { left: false, right: false };
     let trackSpeeds;
@@ -237,7 +243,7 @@ function PlayerController() {
         targetLeft: trackTargets.left,
         targetRight: trackTargets.right,
         acceleration: playerDef.acceleration,
-        deceleration: playerDef.deceleration,
+        deceleration,
         delta,
       }), playerDef.trackWidth, playerDef.turnRateLimit);
     } else {
@@ -246,7 +252,7 @@ function PlayerController() {
         maxSpeed: playerDef.maxSpeed,
         maxReverseSpeed: playerDef.maxReverseSpeed,
         acceleration: playerDef.acceleration,
-        deceleration: playerDef.deceleration,
+        deceleration,
         trackWidth: playerDef.trackWidth,
         turnRateLimit: playerDef.turnRateLimit,
         rotationalInertia: playerDef.rotationalInertia,
@@ -381,6 +387,20 @@ function PlayerController() {
       delta,
     });
 
+    // OpenPF: a gun laid from the external view on the held left-button aim opens the gunner
+    // sight, here only once the gun has come to rest on the target rather than the moment it is close.
+    const gunRate = delta > 0
+      ? (Math.abs(Math.atan2(Math.sin(aiming.turretRotation - player.turretRotation), Math.cos(aiming.turretRotation - player.turretRotation)))
+        + Math.abs(aiming.sightPitch - player.sightPitch)) / delta
+      : 0;
+    const gunLaidAndStill = aimingFromThirdPerson && input.aimButtons.current.has(0)
+      && aiming.aimError !== null && aiming.aimError < GUN_LAID_TOLERANCE && gunRate < GUN_STILL_RATE;
+    gunSettledFor.current = gunLaidAndStill ? gunSettledFor.current + delta : 0;
+    if (gunSettledFor.current >= GUN_SETTLE_TIME) {
+      gunSettledFor.current = 0;
+      useGameStore.getState().toggleViewMode();
+    }
+
     // Gun sway
     const { turretSwayOffset, gunSwayOffset } = updateGunSway(input.swayState.current, {
       forwardSpeed, rotationSpeed, maxSpeed: playerDef.maxSpeed,
@@ -405,9 +425,9 @@ function PlayerController() {
       tankType: useGameStore.getState().playerTank.tankType,
     });
 
-    // Without right-click the gunner's mouse look is not driving anything, so keep the
+    // Without the left button held the gunner's mouse look is not driving anything, so keep the
     // free-look direction on the sight line. Otherwise it drifts unseen, and the next
-    // right-click or return to third-person swings to wherever it ended up.
+    // left-button aim or return to third-person swings to wherever it ended up.
     if (viewMode === 'gunner' && !input.isAiming.current) {
       const sightDir = computeAimPoint({
         position: newPos,
@@ -470,7 +490,7 @@ function PlayerController() {
     // Update burst fire (autocannon)
     updatePlayerBurst();
 
-    if (input.keys.current['Space'] || input.primaryFireHeld.current) {
+    if (input.keys.current['Space']) {
       fireTank();
     }
 

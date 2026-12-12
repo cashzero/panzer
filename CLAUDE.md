@@ -37,9 +37,9 @@ The game needs no API keys or environment variables.
 
 **Per-frame game loop**: `GameScene.tsx` hosts the R3F `Canvas` and the `PlayerController`, which each frame orchestrates extracted pure-ish modules:
 - `useInput.ts` — keyboard, mouse, wheel, pointer-lock state
-- `turretAiming.ts` — turret rotation / gun elevation from arrow keys or camera-alignment right-click
+- `turretAiming.ts` — turret rotation / gun elevation from arrow keys or held-mouse camera alignment; reports the remaining error that opens the gunner sight once the gun is laid and still
 - `aimPoint.ts` — world-space aim point with terrain raycast (shared by camera + HUD crosshair)
-- `designatedAimTarget.ts` — resolves a right-click target across tanks, buildings, trees, terrain, plus a stable long-range fallback
+- `designatedAimTarget.ts` — resolves the held-mouse aim target across tanks, buildings, trees, terrain, plus a stable long-range fallback
 - `firing.ts` — cooldown, muzzle position, projectile spawn, dispersion
 - `CameraController.ts` — third-person / gunner / map camera placement
 - `tankPhysics.ts` — terrain orientation, differential tracks, ballistic angle, gun sway, body rock, engine RPM/gear

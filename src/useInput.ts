@@ -6,11 +6,11 @@ import { type SwayState } from './tankPhysics';
 
 export interface InputRefs {
   keys: React.MutableRefObject<{ [key: string]: boolean }>;
-  primaryFireHeld: React.MutableRefObject<boolean>;
   arrowKeyPressStartedAt: React.MutableRefObject<{ left: number; right: number; up: number; down: number }>;
   cameraYaw: React.MutableRefObject<number>;
   cameraPitch: React.MutableRefObject<number>;
   isAiming: React.MutableRefObject<boolean>;
+  aimButtons: React.MutableRefObject<Set<number>>;
   swayPrev: React.MutableRefObject<{ pitch: number; roll: number; forwardSpeed: number; rotationSpeed: number }>;
   swayState: React.MutableRefObject<SwayState>;
 }
@@ -23,11 +23,12 @@ export function useInput(onFire: () => void): InputRefs {
   const setCalibrationDistance = useGameStore((state) => state.setCalibrationDistance);
 
   const keys = useRef<{ [key: string]: boolean }>({});
-  const primaryFireHeld = useRef(false);
   const arrowKeyPressStartedAt = useRef({ left: 0, right: 0, up: 0, down: 0 });
   const cameraYaw = useRef(0);
   const cameraPitch = useRef(0);
   const isAiming = useRef(false);
+  // Mouse buttons currently holding the aim (left and/or right).
+  const aimButtons = useRef(new Set<number>());
   const swayPrev = useRef({ pitch: 0, roll: 0, forwardSpeed: 0, rotationSpeed: 0 });
   const swayState = useRef<SwayState>({
     turretCurrent: 0, turretVelocity: 0,
@@ -53,7 +54,8 @@ export function useInput(onFire: () => void): InputRefs {
         e.preventDefault();
         onFire();
       }
-      if (e.code === 'KeyV') toggleViewMode();
+      // V, or F as in OpenPF: gunner sight on / off.
+      if (e.code === 'KeyV' || e.code === 'KeyF') toggleViewMode();
       if (e.code === 'KeyM') {
         const wasMapMode = store.isMapMode;
         toggleMapMode();
@@ -92,9 +94,9 @@ export function useInput(onFire: () => void): InputRefs {
     };
     const handleBlur = () => {
       keys.current = {};
-      primaryFireHeld.current = false;
       arrowKeyPressStartedAt.current = { left: 0, right: 0, up: 0, down: 0 };
       isAiming.current = false;
+      aimButtons.current.clear();
     };
     const handleMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement === document.body) {
@@ -116,24 +118,22 @@ export function useInput(onFire: () => void): InputRefs {
       if (document.pointerLockElement !== document.body) {
         document.body.requestPointerLock().catch(() => {});
       }
-      if (e.button === 0) {
-        primaryFireHeld.current = true;
-        onFire();
+      // The left button works like OpenPF's Circle: held in third-person it lays the gun on the
+      // view and opens the gunner sight once the gun is on (GameScene); a fresh click in the sight fires.
+      // The right button only aims.
+      if (e.button === 0 || e.button === 2) {
+        if (e.button === 0 && store.viewMode === 'gunner') onFire();
+        aimButtons.current.add(e.button);
+        isAiming.current = true;
       } else if (e.button === 1) {
         e.preventDefault();
         toggleViewMode();
-      } else if (e.button === 2) {
-        isAiming.current = true;
       }
     };
     const handleMouseUp = (e: MouseEvent) => {
       if (useGameStore.getState().isMapMode) return;
-      if (e.button === 0) {
-        primaryFireHeld.current = false;
-      }
-      if (e.button === 2) {
-        isAiming.current = false;
-      }
+      aimButtons.current.delete(e.button);
+      isAiming.current = aimButtons.current.size > 0;
     };
     const handleWheel = (e: WheelEvent) => {
       if (useGameStore.getState().isMapMode) return;
@@ -169,5 +169,5 @@ export function useInput(onFire: () => void): InputRefs {
     };
   }, [ammoType, toggleAmmo]);
 
-  return { keys, primaryFireHeld, arrowKeyPressStartedAt, cameraYaw, cameraPitch, isAiming, swayPrev, swayState };
+  return { keys, arrowKeyPressStartedAt, cameraYaw, cameraPitch, isAiming, aimButtons, swayPrev, swayState };
 }

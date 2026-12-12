@@ -41,6 +41,8 @@ export const GAME_CONFIG = {
       highSpeedYawScale: 0.7,
       // Share of the turn-rate limit available for a stationary pivot.
       pivotYawScale: 0.75,
+      // Deceleration multiplier while the brake (X) is held; OpenPF's brake raises track drag from 8 to 32.
+      brakeDecelerationScale: 4,
     },
     collisionRadius: 3.0, // meters, approximate circle for tank-tank collision
     idleRPM: 800,

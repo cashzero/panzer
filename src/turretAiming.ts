@@ -40,7 +40,16 @@ export interface TurretAimingResult {
   turretRotation: number;
   gunElevation: number;
   sightPitch: number;
+  /** Remaining yaw + pitch error (rad) to the pursued direction after this step; null when not pursuing. */
+  aimError: number | null;
 }
+
+/** OpenPF 80092158 allows the shot once |yaw error| + |pitch error| < 12 of 4096 units, about 1 degree. */
+export const GUN_LAID_TOLERANCE = 12 * (2 * Math.PI) / 4096;
+/** The gun counts as still below this traverse + elevation rate (rad/s)... */
+export const GUN_STILL_RATE = 0.005;
+/** ...and the gunner sight opens only after it has been laid and still this long (s). */
+export const GUN_SETTLE_TIME = 0.3;
 
 const MANUAL_AIM_RAMP_TIME = 0.25;
 const MANUAL_AIM_MIN_SPEED_SCALE = 0.18;
@@ -69,6 +78,7 @@ export function computeTurretAiming(input: TurretAimingInput): TurretAimingResul
   // Keep the calibrated sight line persistent so changing zero does not move the view center.
   let currentSightPitch = input.currentSightPitch;
   let newTurretRot = input.currentTurretRot;
+  let pursuit: { yaw: number; pitch: number } | null = null;
 
   if (input.isAiming) {
     let worldDir: THREE.Vector3;
@@ -94,6 +104,7 @@ export function computeTurretAiming(input: TurretAimingInput): TurretAimingResul
     const targetTurretYaw = Math.atan2(localDir.x, localDir.z);
     const horizLen = Math.sqrt(localDir.x * localDir.x + localDir.z * localDir.z);
     const targetSightPitch = Math.atan2(localDir.y, horizLen);
+    pursuit = { yaw: targetTurretYaw, pitch: targetSightPitch };
 
     let yawDiff = targetTurretYaw - input.currentTurretRot;
     yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
@@ -121,9 +132,17 @@ export function computeTurretAiming(input: TurretAimingInput): TurretAimingResul
   let newGunElev = -currentSightPitch - angleOffset;
   newGunElev = clampGunElevation(newGunElev, minGunElevation, maxGunElevation);
 
+  const turretRotation = clampTraverse(newTurretRot, input.traverseLimit);
+  let aimError: number | null = null;
+  if (pursuit) {
+    const yawError = Math.atan2(Math.sin(pursuit.yaw - turretRotation), Math.cos(pursuit.yaw - turretRotation));
+    aimError = Math.abs(yawError) + Math.abs(pursuit.pitch - currentSightPitch);
+  }
+
   return {
-    turretRotation: clampTraverse(newTurretRot, input.traverseLimit),
+    turretRotation,
     gunElevation: newGunElev,
     sightPitch: currentSightPitch,
+    aimError,
   };
 }

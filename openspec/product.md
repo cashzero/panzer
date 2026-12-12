@@ -34,7 +34,7 @@ There are three distinct aim points in the game:
    - Controlled by the Arrow Keys.
    - The Gunner Sight is physically locked to the turret. Moving the Gunner Sight with arrow keys directly rotates the turret (yaw) and the gun (pitch).
    - Arrow-key manual aiming ramps from a slow fine-adjustment speed to full traverse/elevation speed while the key is held.
-   - Turretless vehicles (assault guns such as the StuG III) traverse the gun only within their historical arc each side of the hull centreline. Arrow keys and right-click pursuit stop the gun at the traverse stop; the driver brings the hull round for anything outside the arc. AI crews of such vehicles hold the hull while the target is well inside the arc and otherwise swing the front square on to it, and fire only once the gun bears.
+   - Turretless vehicles (assault guns such as the StuG III) traverse the gun only within their historical arc each side of the hull centreline. Arrow keys and mouse aim pursuit stop the gun at the traverse stop; the driver brings the hull round for anything outside the arc. AI crews of such vehicles hold the hull while the target is well inside the arc and otherwise swing the front square on to it, and fire only once the gun bears.
 
 2. Gun Aim Point
    - Identical to the Gunner Sight Aim Point in terms of yaw.
@@ -42,13 +42,16 @@ There are three distinct aim points in the game:
    - The center dot in gunner view is the active calibrated point of impact for the selected range.
    - Therefore, using the arrow keys directly moves the gun aim point, while the selected calibration distance changes where the shell is zeroed relative to that sight line.
    - The calibration distance is controlled by PageUp / PageDown.
+   - Changing ammunition (R) takes the loaded round out: the new type is ready only after a full reload from the moment of the change.
+   - The HUD shows reload as progress (a bar and an animation of the round being loaded), never as a countdown in seconds.
 
 3. Viewpoint
    - Controlled by the Mouse (free-look camera).
-   - Holding Right Click resolves the screen center to a concrete world target point and makes the Gunner Sight (and thus the turret) pursue that designated target rather than only matching camera direction.
+   - Holding the left or right mouse button resolves the screen center to a concrete world target point and makes the Gunner Sight (and thus the turret) pursue that designated target rather than only matching camera direction.
+   - The left button follows the Circle button of the original Panzer Front: held in third-person view it lays the gun, and once the gun has come to rest on the target (within about 1 degree and no longer moving for a moment) the view switches to the gunner sight. The sight does not open while the gun is still swinging, nor while the hull's motion keeps it moving. In the gunner sight a fresh left click fires; the button must be released and pressed again for each round. The right button only aims and never opens the sight or fires. Space fires in any view.
    - The designated target uses the nearest valid hit along the screen-center ray, including tanks, buildings, trees, and terrain, with a stable fallback point when nothing is hit.
    - Switching from third-person into gunner view preserves the same designated target semantics while calibration distance continues to control bore zero relative to the sight line.
-   - Player right-click target pursuit should continue until the sight converges on the designated target, rather than stopping early because the remaining yaw or pitch error falls under a coarse tolerance threshold.
+   - Player mouse target pursuit should continue until the sight converges on the designated target, rather than stopping early because the remaining yaw or pitch error falls under a coarse tolerance threshold.
 
 ## Armor And Penetration Model
 
@@ -150,9 +153,10 @@ Tracks:
 - Gunner view acts as the precision aiming mode with a stronger focus on sight alignment and ranging.
 - The gunner's sight follows the telescope of the player's nation: German Turmzielfernrohr triangles with a range ring turned to the set range, the American M70 cross with a 30-0-30 deflection scale, Soviet chevrons beside a sliding range scale. Whatever the pattern, its aim point is the calibrated point of impact at the selected zero.
 - Map mode provides high-level battlefield awareness and command support.
+- `V`, `F` or the middle mouse button toggles the gunner sight. Holding `X` brakes: the tank ignores drive keys and slows four times as hard as when coasting.
 - Camera transitions should preserve player orientation and avoid disorienting jumps.
 - The third-person camera never passes below the terrain, and suspension bounce should not shake the whole view.
-- In gunner view, mouse free-look only aims while right-click is held; otherwise it stays aligned with the sight so later view changes start from where the gun points.
+- In gunner view, mouse free-look only aims while a mouse button is held; otherwise it stays aligned with the sight so later view changes start from where the gun points.
 
 ## Map Mode
 
