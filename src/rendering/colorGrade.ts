@@ -3,7 +3,7 @@ import { Vector2, Vector3 } from 'three';
 
 /**
  * Display-referred finish, the last pass before the HUD: muted saturation,
- * gentle contrast, olive-tinted shadows and warm highlights for a wartime
+ * gentle contrast, cool shadows and warm highlights for a wartime
  * colour-film look, then the lens and the film stock. It runs after
  * anti-aliasing, so sharpening restores the fine detail SMAA and the
  * half-resolution passes soften without sharpening stair-steps, and the
@@ -11,15 +11,15 @@ import { Vector2, Vector3 } from 'three';
  * in the sky and to keep flat paint and haze from looking airbrushed.
  */
 export const BATTLEFIELD_GRADE = {
-  saturation: 0.74,
-  contrast: 1.07,
-  lift: new Vector3(0.024, 0.022, 0.012),
-  gain: new Vector3(1.02, 0.995, 0.955),
+  saturation: 0.84,
+  contrast: 1.04,
+  lift: new Vector3(0.027, 0.037, 0.048),
+  gain: new Vector3(1.035, 1.005, 0.98),
   vignette: 0.26,
   /** Unsharp strength; 0 turns the four extra taps into a no-op. */
-  sharpen: 0.42,
+  sharpen: 0.27,
   /** Peak grain as a share of full white, in the mid-tones. */
-  grain: 0.022,
+  grain: 0.012,
 };
 
 const ColorGradeShader = {

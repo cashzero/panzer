@@ -59,16 +59,16 @@ export const meadowNoise = /* glsl */ `
   }
   // 0 = lush green, 1 = sun-dried straw; varies over tens of metres.
   float meadowDryness(vec2 xz) {
-    return meadowValue(xz / 85.0) * 0.62 + meadowValueB(xz / 31.0 + 17.0) * 0.28 + meadowValue(xz / 9.0 - 5.0) * 0.1;
+    return meadowValue(xz / 85.0) * 0.43 + meadowValueB(xz / 24.0 + 17.0) * 0.29 + meadowValue(xz / 6.0 - 5.0) * 0.28;
   }
   // Late-summer pasture tone for a grass scan colour: lush olive through dry
   // grass to straw. The ground and the grass blades share it, so blades stand
   // in turf of their own colour.
   vec3 pastureTone(vec3 color, float dryness) {
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    vec3 lush = mix(vec3(luma), color, 0.85) * vec3(0.9, 0.96, 0.68);
-    vec3 dry = mix(vec3(luma), color, 0.8) * vec3(1.04, 0.98, 0.82);
-    vec3 straw = vec3(luma) * vec3(1.34, 1.16, 0.72);
-    return mix(mix(lush, dry, smoothstep(0.1, 0.36, dryness)), straw, smoothstep(0.5, 0.74, dryness));
+    vec3 lush = mix(vec3(luma), color, 0.79) * vec3(0.69, 0.98, 0.82);
+    vec3 dry = mix(vec3(luma), color, 0.86) * vec3(0.94, 0.99, 0.81);
+    vec3 straw = vec3(luma) * vec3(1.53, 1.22, 0.68);
+    return mix(mix(lush, dry, smoothstep(0.29, 0.54, dryness)), straw, smoothstep(0.51, 0.73, dryness));
   }
 `;

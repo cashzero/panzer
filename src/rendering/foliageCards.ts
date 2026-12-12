@@ -181,7 +181,7 @@ export function buildConiferCrown(tiers: ConiferTier[]) {
 // through where the shadow map says shade.
 const FOLIAGE_THROUGH = 0.3;
 const FOLIAGE_GLOW = 0.9;
-const FOLIAGE_SHADE_LEAK = 0.35;
+const FOLIAGE_SHADE_LEAK = 0.48;
 
 /** Seconds of wind, shared by every foliage material; whoever owns the weather advances it. */
 export const foliageWind = { value: 0 };
@@ -222,7 +222,14 @@ const billboardVertex = /* glsl */ `
 function injectBillboard(shader: THREE.WebGLProgramParametersWithUniforms) {
   shader.uniforms.foliageWind = foliageWind;
   shader.vertexShader = 'attribute vec2 cardOffset;\nuniform float foliageWind;\n' + shader.vertexShader
-    .replace('#include <project_vertex>', billboardVertex);
+    .replace('#include <project_vertex>', billboardVertex)
+    // The depth and colour passes face different cameras. Let the receiver
+    // follow the wind but keep its footprint inside the spray of leaves to
+    // avoid projecting a sharp card-shaped shadow onto its own surface.
+    .replace('#include <worldpos_vertex>', `
+      vec3 leafPoint = cameraPosition + (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;
+      vec4 worldPosition = vec4(mix(worldCenter.xyz, leafPoint, 0.55), 1.0);
+    `);
 }
 
 /**
@@ -230,15 +237,27 @@ function injectBillboard(shader: THREE.WebGLProgramParametersWithUniforms) {
  * Three.js would flip it on back faces and turn half the cards black.
  */
 export function patchFoliageMaterial(material: THREE.MeshStandardMaterial, upright: boolean) {
-  if (upright) material.defines = { ...material.defines, FOLIAGE_UPRIGHT: '' };
+  material.defines = { ...material.defines, FOLIAGE_CANOPY: 1 };
+  if (upright) material.defines.FOLIAGE_UPRIGHT = 1;
   material.onBeforeCompile = (shader) => {
     injectBillboard(shader);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      // Retain the gaps between leaves as the texture shrinks. Averaging
+      // alpha too early turns a spray of leaves into a solid round patch.
+      diffuseColor *= texture2D(map, vMapUv, -0.53);
+    `).replace('#include <color_fragment>', `
+      #include <color_fragment>
+      // The leaf scan already contains shade. Recover some of its darkest
+      // tones before lighting it again, keeping the interior occlusion.
+      diffuseColor.rgb = diffuseColor.rgb * vec3(0.79, 0.94, 0.84)
+        + sqrt(max(diffuseColor.rgb, vec3(0.0))) * vec3(0.07, 0.086, 0.071);
+    `).replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
       normal = normalize(vNormal);
       nonPerturbedNormal = normal;
     `).replace('#include <lights_fragment_end>', `
       #include <lights_fragment_end>
+      reflectedLight.directDiffuse *= 0.8;
       #if NUM_DIR_LIGHTS > 0
       {
         // Leaves pass light. The side of a crown turned from the sun is lit
@@ -257,7 +276,7 @@ export function patchFoliageMaterial(material: THREE.MeshStandardMaterial, uprig
       #endif
     `);
   };
-  material.customProgramCacheKey = () => `foliage-cards-v3-${upright ? 'upright' : 'sphere'}`;
+  material.customProgramCacheKey = () => `foliage-cards-v4-${upright ? 'upright' : 'sphere'}`;
 }
 
 /** Shadow pass for billboarded cards; the shadow map copies map and alphaTest in. */

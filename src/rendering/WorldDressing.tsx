@@ -35,7 +35,7 @@ interface CardArrays {
 }
 
 /** Leaf card edge length range (m). */
-const CARD_SIZE: [number, number] = [1.15, 1.7];
+const CARD_SIZE: [number, number] = [1.24, 1.91];
 
 // Inner cards per outer card. They fill the body so a gap between outer
 // leaves shows shaded foliage further in, never a surface.
@@ -83,7 +83,7 @@ function appendHedgeRun(run: HedgeRun, cards: CardArrays) {
       // Thorn, hazel and field maple mixed, but only a slight shift card to
       // card: stronger contrast outlined every card as its own round clump.
       tint.setHSL(character.hue + Math.sin(s * 0.23 + phase) * 0.02 + (h3 - 0.5) * 0.012, 0.3 + (h2 - 0.5) * 0.04,
-        character.lightness + (h1 - 0.5) * 0.025, THREE.SRGBColorSpace);
+        character.lightness + 0.05 + (h1 - 0.5) * 0.025, THREE.SRGBColorSpace);
       const along = (h3 - 0.5) * HEDGE_STEP;
       const cx = station.x + nx * lateral + dirX * along, cz = station.z + nz * lateral + dirZ * along;
       const cy = ground - 0.25 + up;
@@ -100,11 +100,14 @@ function appendHedgeRun(run: HedgeRun, cards: CardArrays) {
         const ox = (u - 0.5) * size, oy = (v - 0.5) * size;
         cards.positions.push(cx, cy, cz);
         cards.offsets.push(ox * Math.cos(roll) - oy * Math.sin(roll), ox * Math.sin(roll) + oy * Math.cos(roll));
-        cards.normals.push(normal.x, normal.y, normal.z);
-        cards.colors.push(tint.r * occlusion, tint.g * occlusion, tint.b * occlusion);
-        // The dense middle of the leaf texture: its sparse rim drew a round
-        // outline around every card.
-        cards.uvs.push(0.1 + 0.8 * u, 0.1 + 0.8 * v);
+        // Blend the light across each spray instead of giving a whole
+        // card a single flat tint from the centre of the arch.
+        const rise = (ox * Math.sin(roll) + oy * Math.cos(roll)) / size;
+        const light = occlusion * (1 + 0.32 * rise);
+        cards.normals.push(normal.x, normal.y + 0.55 * rise, normal.z);
+        cards.colors.push(tint.r * light, tint.g * light, tint.b * light);
+        // Keep the fine twigs at the rim to break up the silhouette.
+        cards.uvs.push(0.035 + 0.93 * u, 0.035 + 0.93 * v);
       }
       cards.indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
     }

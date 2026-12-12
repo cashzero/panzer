@@ -146,6 +146,11 @@ float sunCascadeSample( sampler2DShadow shadowMap, vec2 shadowMapSize, float sha
 		}
 		#pragma unroll_loop_end
 		sunCascadeShadow = cascadeSum + cascadeOpen;
+		#ifdef FOLIAGE_CANOPY
+			// Let the light diffuse through nearby leaves. Billboard shadows
+			// otherwise draw a sharp diagonal through each lit spray.
+			sunCascadeShadow = mix(0.50, 1.0, sunCascadeShadow);
+		#endif
 		if ( cloudDrift > 0.0 ) {
 
 			vec3 sunCloudWorld = cameraPosition + ( vec4( geometryPosition, 0.0 ) * viewMatrix ).xyz;

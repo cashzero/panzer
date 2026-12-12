@@ -19,7 +19,7 @@ const noise = `
 
 // Minimum strength of the sky reflection on armour paint. At 0.45 with a
 // satin finish the tanks read as moulded plastic.
-const ARMOR_SKY_REFLECTION = 0.2;
+const ARMOR_SKY_REFLECTION = 0.32;
 // Surface relief of the paint, in metres of height: a fine orange-peel and
 // brush texture (features about 4 cm across) over a broader ripple in the
 // steel beneath it (about 10 cm).
@@ -36,25 +36,50 @@ const STEEL_RIPPLE_DEPTH = 0.005;
  * Object space, so it also works on armour polyhedra without UVs.
  */
 export const armorWeathering: MeshStandardMaterial['onBeforeCompile'] = (shader) => {
-  shader.vertexShader = 'varying vec3 vSurfacePosition;\n' + shader.vertexShader;
-  shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\nvSurfacePosition = position;');
-  shader.fragmentShader = noise + shader.fragmentShader;
+  shader.vertexShader = `
+    varying vec3 vSurfacePosition;
+    #ifdef PAINT_EDGE_DISTANCE
+      attribute vec3 edgeDistance;
+      varying vec3 vEdgeDistance;
+    #endif
+  ` + shader.vertexShader.replace('#include <begin_vertex>', `
+    #include <begin_vertex>
+    vSurfacePosition = position;
+    #ifdef PAINT_EDGE_DISTANCE
+      vEdgeDistance = edgeDistance;
+    #endif
+  `);
+  shader.fragmentShader = noise + `
+    #ifdef PAINT_EDGE_DISTANCE
+      varying vec3 vEdgeDistance;
+    #endif
+  ` + shader.fragmentShader;
   shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
     #include <color_fragment>
     float paintTone = surfaceNoise(vSurfacePosition * 1.6);
-    diffuseColor.rgb *= 0.97 + paintTone * 0.06;
+    diffuseColor.rgb *= 0.92 + paintTone * 0.16;
     // Metres of surface per pixel: fade detail before it aliases.
     float paintFootprint = length(fwidth(vSurfacePosition));
     float grainFade = 1.0 - smoothstep(0.02, 0.05, paintFootprint);
     float rippleFade = 1.0 - smoothstep(0.06, 0.15, paintFootprint);
     float paintGrain = surfaceNoise(vSurfacePosition * 24.0) * 0.6 + surfaceNoise(vSurfacePosition * 51.0 + 17.3) * 0.4;
     float steelRipple = surfaceNoise(vSurfacePosition * vec3(9.0, 6.0, 9.0) + 5.1);
-    float paintHeight = paintGrain * ${PAINT_GRAIN_DEPTH} * grainFade + steelRipple * ${STEEL_RIPPLE_DEPTH} * rippleFade;
+    // A narrow bevel catches light along hard edges, without changing
+    // the mesh silhouette. Widen and attenuate it as it gets subpixel.
+    float bevel = 0.0;
+    #ifdef PAINT_EDGE_DISTANCE
+      float rim = min(vEdgeDistance.x, min(vEdgeDistance.y, vEdgeDistance.z));
+      float width = max(0.021, 1.25 * fwidth(rim));
+      bevel = (1.0 - smoothstep(0.0, width, rim)) * (0.021 / width) * rippleFade;
+    #endif
+    float paintHeight = (paintGrain - 0.5) * ${PAINT_GRAIN_DEPTH} * grainFade + (steelRipple - 0.5) * ${STEEL_RIPPLE_DEPTH} * rippleFade - bevel * 0.014;
   `);
   shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
     #include <roughnessmap_fragment>
-    roughnessFactor = clamp(roughnessFactor + (paintTone - 0.5) * 0.08 + (paintGrain - 0.5) * 0.14 * grainFade, 0.5, 1.0);
+    // Broad changes in sheen stay visible at normal camera distance.
+    float brush = surfaceNoise(vSurfacePosition * vec3(4.0, 1.4, 4.0) + 8.3);
+    roughnessFactor = clamp(roughnessFactor - 0.105 + (brush - 0.5) * 0.28
+      + (paintGrain - 0.5) * 0.19 * grainFade - bevel * 0.23, 0.42, 1.0);
   `);
   // Bump from the screen-space derivative of the height, as three's bump map.
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
@@ -76,7 +101,13 @@ export const armorWeathering: MeshStandardMaterial['onBeforeCompile'] = (shader)
     #include <lights_fragment_maps>
     #ifdef USE_ENVMAP
       radiance *= max(1.0, ${ARMOR_SKY_REFLECTION.toFixed(2)} / max(envMapIntensity, 1e-3));
-      radiance = mix(vec3(dot(radiance, vec3(0.2126, 0.7152, 0.0722))), radiance, 0.3);
+      radiance = mix(vec3(dot(radiance, vec3(0.2126, 0.7152, 0.0722))), radiance, 0.48);
+      // At grazing angles a rough surface still picks up the bright
+      // horizon. Keep the ground-facing reflection subdued.
+      vec3 worldReflect = inverseTransformDirection(reflect(-geometryViewDir, normal), viewMatrix);
+      float skyBand = smoothstep(-0.16, 0.35, worldReflect.y);
+      float grazing = pow(1.0 - clamp(dot(normal, geometryViewDir), 0.0, 1.0), 2.0);
+      radiance *= 0.65 + skyBand * (0.6 + grazing * 2.7);
     #endif
   `);
 };
@@ -90,7 +121,11 @@ export const masonryWeathering: MeshStandardMaterial['onBeforeCompile'] = (shade
     #include <color_fragment>
     float weather = surfaceNoise(vSurfacePosition * vec3(1.8, 0.35, 1.8));
     float aggregate = surfaceNoise(vSurfacePosition * 35.0);
-    diffuseColor.rgb *= 0.72 + weather * 0.36 + aggregate * 0.15;
+    float aggregateFade = 1.0 - smoothstep(0.015, 0.06, length(fwidth(vSurfacePosition)));
+    float streaks = surfaceNoise(vSurfacePosition * vec3(5.4, 0.66, 5.4));
+    float stain = smoothstep(0.50, 0.86, weather * 0.7 + streaks * 0.3);
+    diffuseColor.rgb *= (0.80 + weather * 0.28 + (aggregate - 0.5) * 0.2 * aggregateFade)
+      * mix(vec3(1.0), vec3(0.69, 0.71, 0.63), stain);
   `);
 };
 

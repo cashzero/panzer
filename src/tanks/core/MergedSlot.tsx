@@ -2,6 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useRef, type DependencyList, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { isVisibleUnder, mergeStaticEntries, type MergeEntry } from '../../rendering/staticMerge';
+import { attachEdgeDistances } from '../../rendering/edgeDistance';
 import { armorWeathering, createCamouflageWeathering } from '../../rendering/surfaceWeathering';
 import type { CamouflageScheme } from './camouflage';
 import { zimmeritShader, type ZimmeritPattern } from '../../rendering/zimmerit';
@@ -78,6 +79,9 @@ function classifyMaterial(material: THREE.Material, camouflage: CamouflageScheme
       transparent: standard.transparent,
       opacity: standard.opacity,
     });
+    if (standard.onBeforeCompile === armorWeathering) {
+      shared.defines = { ...shared.defines, PAINT_EDGE_DISTANCE: 1 };
+    }
     if (pattern) {
       const [colorA = camouflage!.base, colorB = colorA] = camouflage!.colors;
       shared.onBeforeCompile = createCamouflageWeathering(pattern, new THREE.Color(colorA), new THREE.Color(colorB), groundWear);
@@ -165,6 +169,7 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
     for (const [target, entries, coats, castShadow] of [[near, bucket.near, bucket.nearCoat, bucket.castShadow], [far, bucket.far, bucket.farCoat, false]] as const) {
       const geometry = mergeStaticEntries(entries, bucket.bakeColor);
       if (!geometry) continue;
+      if (bucket.material.defines?.PAINT_EDGE_DISTANCE) attachEdgeDistances(geometry, entries);
       if (bucket.zimmerit) {
         // mergeStaticEntries keeps entry order and vertex counts, skipping empty ones.
         const mask = new Float32Array(geometry.attributes.position.count);

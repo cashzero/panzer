@@ -3,6 +3,7 @@ import { useTexture } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../store';
+import { groundContacts, groundContactGLSL } from './groundContacts';
 import { createTerrainSplatData, ROAD_DISTANCE_RANGE } from './terrainSplat';
 import hexTiling from './vendor/hexTiling.glsl?raw';
 import { getMeadowNoiseUniform, meadowNoise } from './meadowNoise';
@@ -70,7 +71,7 @@ export function GroundMaterial() {
       map: textures[0], normalMap: textures[1], normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 1, metalness: 0, specularIntensity: 0, dithering: true,
     });
-    ground.customProgramCacheKey = () => 'ground-splat-hex-v5';
+    ground.customProgramCacheKey = () => 'ground-splat-hex-v7';
     ground.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
         macroAlbedo: { value: textures[6] },
@@ -78,7 +79,7 @@ export function GroundMaterial() {
         soilAlbedo: { value: textures[2] }, soilNormal: { value: textures[3] },
         roadAlbedo: { value: textures[4] }, roadNormal: { value: textures[5] },
         groundSplat: { value: splat.ground }, cropSplat: { value: splat.crops }, woodSplat: { value: woodland }, groundSize: { value: roadNetwork.terrainSize },
-        meadowNoiseMap: getMeadowNoiseUniform(),
+        groundContacts, meadowNoiseMap: getMeadowNoiseUniform(),
         hexTilingUseContrastCorrectedBlending: { value: false },
         hexTilingPatchScale: { value: 2 }, hexTilingLookupSkipThreshold: { value: 0.01 },
         hexTilingTextureSampleCoefficientExponent: { value: 8 },
@@ -92,6 +93,15 @@ export function GroundMaterial() {
         uniform float groundSize;
         ${hexTiling}
         ${meadowNoise}
+        ${groundContactGLSL}
+        // Across a junction the distance to the nearest verge changes
+        // very little. Fade out the worn strips where the lane opens up.
+        float roadContinuity(vec2 uv) {
+          vec2 du = vec2(5.0 / groundSize, 0.0);
+          float x = textureLod(groundSplat, uv + du, 0.0).r - textureLod(groundSplat, uv - du, 0.0).r;
+          float z = textureLod(groundSplat, uv + du.yx, 0.0).r - textureLod(groundSplat, uv - du.yx, 0.0).r;
+          return smoothstep(1.5, 5.5, length(vec2(x, z)) * ${ROAD_DISTANCE_RANGE * 2}.0);
+        }
         // Fade a periodic pattern out before its period drops below a few pixels.
         float patternFade(float coordinate, float period) {
           float footprint = length(vec2(dFdx(coordinate), dFdy(coordinate)));
@@ -130,10 +140,24 @@ export function GroundMaterial() {
         // the brick red out of the gravel so roads read as packed dirt.
         float groundLuma = dot(groundColor, vec3(0.2126, 0.7152, 0.0722));
         vec3 dryGrass = mix(vec3(groundLuma), groundColor, 0.8) * vec3(1.04, 0.98, 0.82);
-        vec3 dirtRoad = mix(vec3(groundLuma), groundColor, 0.4) * vec3(1.02, 0.98, 0.9);
+        vec3 dirtRoad = mix(vec3(groundLuma), groundColor, 0.4) * vec3(1.1, 1.05, 0.96);
+        // Two worn strips on either side of the lane. Follow the same signed
+        // distance as the verge, so bends and junctions need no extra mesh.
+        float wheelPath = -roadDistance + 0.48 * (meadowValue(groundUv / 4.3) - 0.5) + edgeNoise * 0.6;
+        float rutDistance = min(abs(wheelPath - 1.25), abs(wheelPath - 2.85));
+        float wheelWear = roadWeight * patternFade(roadDistance, 0.86);
+        if (wheelWear > 0.0) wheelWear *= roadContinuity(splatUv);
+        wheelWear *= 1.0 - smoothstep(16.0, 88.0, length(vViewPosition));
+        float rut = (1.0 - smoothstep(0.035, 0.41, rutDistance)) * wheelWear;
+        float dust = meadowValueB(groundUv * 0.84 + 23.0);
+        float shoulder = smoothstep(-1.0, 0.6, roadDistance + edgeNoise);
+        dirtRoad *= mix(vec3(0.85, 0.76, 0.65), vec3(1.36, 1.31, 1.18), dust);
+        dirtRoad *= 1.0 - shoulder * 0.24 - rut * (0.08 + 0.19 * dust);
+        float rutHeight = -0.018 * rut;
+
         // Pasture changes over tens of metres, from lush green to sun-dried straw.
         float dryness = meadowDryness(groundUv);
-        vec3 lushGrass = mix(vec3(groundLuma), groundColor, 0.85) * vec3(0.9, 0.96, 0.68);
+        vec3 lushGrass = pastureTone(groundColor, 0.0);
         vec3 pasture = pastureTone(groundColor, dryness);
         // Verges and ditches beside the lanes stay damp and green.
         float verge = smoothstep(0.3, 1.2, roadDistance) * (1.0 - smoothstep(2.2, 3.8, roadDistance + edgeNoise * 1.5));
@@ -194,8 +218,12 @@ export function GroundMaterial() {
         // the middle distance from settling into one flat tone.
         float farBlend = smoothstep(60.0, 320.0, length(vViewPosition));
         float farPatch = meadowValueB(groundUv / 55.0 + 11.0) * 0.7 + meadowValue(groundUv / 19.0 - 23.0) * 0.3;
-        groundColor *= mix(1.0, 0.84 + 0.32 * farPatch, farBlend * (1.0 - roadWeight));
+        groundColor *= mix(1.0, 0.74 + 0.52 * farPatch, farBlend * (1.0 - roadWeight));
         diffuseColor.rgb *= groundColor * mix(0.78, 1.02, macroNoise);
+        if (distance(cameraPosition.xz, groundUv) < 96.0) {
+          vec2 outward;
+          diffuseColor.rgb *= 1.0 - groundContact(groundUv, outward) * 0.76;
+        }
       `);
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
         vec3 groundNormal;
@@ -209,7 +237,12 @@ export function GroundMaterial() {
         groundNormal = groundNormal * 2.0 - 1.0;
         // Sub-pixel relief fades before it can shimmer along the horizon.
         float normalFade = 1.0 - smoothstep(45.0, 180.0, length(vViewPosition));
-        groundNormal.xy *= normalScale * normalFade;
+        groundNormal.xy *= normalScale * normalFade * (1.0 + roadWeight * 0.52 - rut * 0.65);
+        // Convert the height gradient from screen pixels to world XZ.
+        float det = groundDx.x * groundDy.y - groundDx.y * groundDy.x;
+        vec2 slope = dFdx(rutHeight) * vec2(groundDy.y, -groundDy.x)
+          + dFdy(rutHeight) * vec2(-groundDx.y, groundDx.x);
+        groundNormal.xy -= slope * sign(det) / max(abs(det), 1e-7);
         normal = normalize(getTangentFrame(-vViewPosition, normal, groundUv) * normalize(groundNormal));
         if (ploughed > 0.005) {
           // Furrow ridges tilt the surface across the rows.

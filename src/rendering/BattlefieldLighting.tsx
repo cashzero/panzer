@@ -6,7 +6,7 @@ import { installAerialPerspective } from './aerialPerspective';
 import { SUN_COLOR, SUN_DIRECTION, SUN_INTENSITY } from './sunDirection';
 import { createSunCascades, installSunCascades, setCloudDrift, updateSunCascades } from './sunCascades';
 import { foliageWind } from './foliageCards';
-import { CLOUD_ALTITUDE, CLOUD_DRIFT_SPEED, CLOUD_EDGE, CLOUD_FIELD_GLSL, CLOUD_SCALE } from './cloudField';
+import { CLOUD_DRIFT_SPEED, CLOUD_SKY_GLSL, createCloudNoise } from './cloudField';
 
 export { SUN_DIRECTION };
 
@@ -17,10 +17,10 @@ installSunCascades();
 const SUN = SUN_DIRECTION;
 // The land is exposed up from where the sky was tuned; the sky and the haze
 // are scaled back by the same factor, so they keep their place on screen.
-export const BATTLEFIELD_EXPOSURE = 1.36;
+export const BATTLEFIELD_EXPOSURE = 1.42;
 const SKY_EXPOSURE = 1.15 / BATTLEFIELD_EXPOSURE;
-// Pale, slightly warm summer haze shared by the background and distance fog.
-const HAZE = new THREE.Color('#b8bab0').multiplyScalar(SKY_EXPOSURE);
+// Cool, pale summer haze shared by the background and distance fog.
+const HAZE = new THREE.Color('#b2bbc4').multiplyScalar(SKY_EXPOSURE);
 
 export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
   const { gl, scene, camera } = useThree();
@@ -36,99 +36,84 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
   // One fog for the battle: a new fog object makes every material look up its
   // program again. Map mode only pushes its range out of the way.
-  const fog = useMemo(() => new THREE.Fog(HAZE, 100, 3000), []);
+  const fog = useMemo(() => new THREE.Fog(HAZE, 30, 3200), []);
   useEffect(() => {
     // Zoomed out over a 4 km map the camera looks down from about 11 km: keep the haze off it.
-    fog.near = mapMode ? 30000 : 100;
-    fog.far = mapMode ? 60000 : 3000;
+    fog.near = mapMode ? 30000 : 30;
+    fog.far = mapMode ? 60000 : 3200;
   }, [fog, mapMode]);
   const sky = useMemo(() => {
     const mesh = new SkyMesh();
     mesh.scale.setScalar(50000);
-    // The analytic sun disc is about 760 in HDR. Through the bloom pass that
-    // spread into a white veil over everything seen toward the sun, and at
-    // gunner zoom it swallowed the whole view. A disc of about 60 still reads
-    // as the sun and still blooms, without washing out the scene around it.
+    // Isolate the sun so the sky shoulder also works at the edge of the
+    // disc. Limit the energy scattered by bloom as a narrow lens enlarges it.
     mesh.material.fragmentShader = mesh.material.fragmentShader
-      .replace('vSunE * 19000.0 * Fex', 'vSunE * 1500.0 * Fex')
-      // The Mie glow around the sun runs to several times the brightness of
-      // the open sky over a wide patch. Tone mapped, all of it clipped to flat
-      // white, so the whole view toward the sun (and the gunner sight looking
-      // that way) read as a blank sheet. Compress the sky, not the disc, onto
-      // a soft shoulder that tops out below white: the glow keeps its warm
-      // gradient and the haze its tint, and nothing reaches the bloom pass.
+      .replace('L0 += ( vSunE * 19000.0 * Fex ) * sundisk;', '')
+      // Compress the Mie halo into a gradient before adding the disc.
       .replace('gl_FragColor = vec4( texColor, 1.0 );', `
         float skyLuma = dot( texColor, vec3( 0.2126, 0.7152, 0.0722 ) );
         float skyKnee = 0.45;
         float skyRange = 0.3;
-        if ( sundisk < 0.5 && skyLuma > skyKnee ) {
+        if ( skyLuma > skyKnee ) {
           float over = skyLuma - skyKnee;
           texColor *= ( skyKnee + over / ( 1.0 + over / skyRange ) ) / skyLuma;
         }
-        // Cumulus on a flat deck, from the field the ground shadows read.
-        if ( direction.y > 0.012 && cloudDrift > 0.0 ) {
-          float cloudReach = ${CLOUD_ALTITUDE.toFixed(1)} / direction.y;
-          vec2 cloudSunOffset = vSunDirection.xz * ( ${CLOUD_ALTITUDE.toFixed(1)} / max( vSunDirection.y, 0.1 ) );
-          // The ground this piece of cloud shades.
-          vec2 cloudGround = cameraPosition.xz + direction.xz * cloudReach - cloudSunOffset;
-          vec2 cloudPoint = sunCloudPoint( cloudGround, cloudDrift );
-          // Billows fade toward the horizon, where they would only shimmer.
-          float cloudNear = smoothstep( 0.03, 0.22, direction.y );
-          float cloudBillow = sunCloudNoise( cloudPoint * 6.3 + 3.1 ) * 0.5 + sunCloudNoise( cloudPoint * 14.1 + 9.2 ) * 0.32
-            + sunCloudNoise( cloudPoint * 31.0 + 1.7 ) * 0.18;
-          float cloudBase = sunCloudField( cloudPoint );
-          float cloudAmount = smoothstep( ${CLOUD_EDGE[0].toFixed(3)}, ${CLOUD_EDGE[1].toFixed(3)}, cloudBase + ( cloudBillow - 0.5 ) * 0.22 * cloudNear );
-          if ( cloudAmount > 0.0 ) {
-            // Lit where the cloud thins out toward the sun, grey where more
-            // cloud lies that way, and darkest under its thick middle. Seen
-            // against the sun a cloud shows its shaded side.
-            float cloudSunward = sunCloudField( cloudPoint + normalize( vSunDirection.xz ) * ${(120 / CLOUD_SCALE).toFixed(4)} );
-            float cloudLit = 0.66 - ( cloudSunward - cloudBase ) * 7.0 - 0.34 * cloudAmount * cloudAmount
-              + ( cloudBillow - 0.5 ) * 0.5 * cloudNear - cosTheta * 0.16;
-            vec3 cloudColor = mix( vec3( 0.3, 0.34, 0.41 ), vec3( 0.97, 0.96, 0.93 ), smoothstep( 0.0, 1.0, cloudLit ) );
-            // Thin edges near the sun glow with light scattered forward.
-            cloudColor += vec3( 0.9, 0.8, 0.62 ) * pow( max( cosTheta, 0.0 ), 12.0 ) * ( 1.0 - cloudAmount ) * 0.6;
-            // Distant cloud sinks into the haze.
-            cloudColor = mix( texColor, cloudColor, exp( - cloudReach / 15000.0 ) );
-            texColor = mix( texColor, cloudColor, cloudAmount * smoothstep( 0.015, 0.08, direction.y ) );
-          }
-        }
+        // Deepen the blue above the haze without tinting the sun.
+        float blue = smoothstep(0.01, 0.55, direction.y) * (1.0 - smoothstep(0.62, 1.0, cosTheta));
+        texColor *= mix(vec3(1.0), vec3(0.29, 0.47, 0.67), blue);
+        texColor += vec3(920.0, 782.0, 570.0) * sundisk * discIntensity;
+        texColor = cloudSky(texColor, direction, vSunDirection, cosTheta);
         gl_FragColor = vec4( texColor * ${SKY_EXPOSURE.toFixed(3)}, 1.0 );`)
-      .replace('void main() {', `uniform float cloudDrift;
-        ${CLOUD_FIELD_GLSL}
-        void main() {`);
+      .replace('void main() {', `uniform float discIntensity;\n${CLOUD_SKY_GLSL}\nvoid main() {`);
     const uniforms = mesh.material.uniforms;
     uniforms.sunPosition.value.copy(SUN);
-    uniforms.turbidity.value = 10;
+    uniforms.turbidity.value = 6;
     uniforms.rayleigh.value = 2.2;
-    uniforms.mieCoefficient.value = 0.01;
+    uniforms.mieCoefficient.value = 0.006;
     // A little less forward scatter: the glow around the sun stays a halo, not half the sky.
     uniforms.mieDirectionalG.value = 0.74;
     // The addon's own flat cloud layer is off; the cloud field draws them.
     uniforms.cloudCoverage.value = 0;
+    uniforms.discIntensity = { value: 1 };
     uniforms.cloudDrift = { value: 1 };
+    uniforms.cloudNoiseVolume = { value: createCloudNoise() };
     return mesh;
   }, []);
+  // Integrate clouds on a smaller HDR buffer. The bilinear resolve averages
+  // neighbouring ray starts, leaving the foreground and HUD at native size.
+  const skyScene = useMemo(() => new THREE.Scene(), []);
+  const skyBuffer = useMemo(() => new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType, depthBuffer: false,
+  }), []);
+  const viewport = useMemo(() => new THREE.Vector2(), []);
+  useEffect(() => {
+    const background = scene.background;
+    scene.background = mapMode ? HAZE : skyBuffer.texture;
+    return () => { scene.background = background; };
+  }, [scene, skyBuffer, mapMode]);
+  useEffect(() => () => skyBuffer.dispose(), [skyBuffer]);
   useEffect(() => {
     // Bake the analytic sky once. No remote HDRI request or per-frame cube capture.
-    const environmentScene = new THREE.Scene();
-    const environmentSky = sky.clone();
-    environmentScene.add(environmentSky);
+    // Add only on mount. A speculative render must never reparent the sky.
+    sky.position.set(0, 0, 0);
+    skyScene.add(sky);
     const generator = new THREE.PMREMGenerator(gl);
-    const environment = generator.fromScene(environmentScene, 0.04, 0.1, 100000);
+    const environment = generator.fromScene(skyScene, 0.04, 0.1, 100000);
     const previous = scene.environment;
     const previousIntensity = scene.environmentIntensity;
     scene.environment = environment.texture;
-    scene.environmentIntensity = 0.1;
+    scene.environmentIntensity = 0.17;
     generator.dispose();
     return () => {
       scene.environment = previous;
       scene.environmentIntensity = previousIntensity;
+      skyScene.remove(sky);
       environment.dispose();
     };
-  }, [gl, scene, sky]);
+  }, [gl, scene, skyScene, sky]);
 
   useEffect(() => () => {
+    sky.material.uniforms.cloudNoiseVolume.value.dispose();
     sky.geometry.dispose();
     sky.material.dispose();
   }, [sky]);
@@ -138,7 +123,6 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
   }, [sun, cascades]);
 
   useFrame(({ clock }) => {
-    sky.position.copy(camera.position);
     foliageWind.value = reducedMotion.matches ? 0 : clock.elapsedTime;
     // The shadow maps are simply not redrawn in map mode: dropping the
     // cascade lights there would recompile every material both ways.
@@ -150,19 +134,27 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     const drift = 1 + (reducedMotion.matches ? 0 : clock.elapsedTime * CLOUD_DRIFT_SPEED);
     setCloudDrift(cascades, drift);
     sky.material.uniforms.cloudDrift.value = drift;
+    const lens = camera.projectionMatrix.elements[5];
+    sky.material.uniforms.discIntensity.value = Math.min(1, 3 / (lens * lens));
     updateSunCascades(cascades, camera as THREE.PerspectiveCamera, frame.current++, refit.current);
     refit.current = false;
-  });
+    // Run after camera controllers and before the composer (priority 1).
+    gl.getDrawingBufferSize(viewport);
+    skyBuffer.setSize(Math.max(1, Math.ceil(viewport.x * 0.55)), Math.max(1, Math.ceil(viewport.y * 0.55)));
+    sky.position.copy(camera.position);
+    const target = gl.getRenderTarget();
+    gl.setRenderTarget(skyBuffer);
+    try {
+      gl.render(skyScene, camera);
+    } finally {
+      gl.setRenderTarget(target);
+    }
+  }, 0.5);
 
   return <>
-    <color attach="background" args={[HAZE]} />
     <primitive attach="fog" object={fog} />
-    <primitive object={sky} />
-    {/* Sky light from above, only faintly cool so grey armour does not turn
-        blue, and sunlit ground bouncing warm light up into the shade. At 0.7
-        with a dark ground colour, everything turned from the sun (hull sides,
-        hedges, the far side of every crown) fell to black. */}
-    <hemisphereLight args={['#c4ccd4', '#7a7052', 1.0]} />
+    {/* Cool skylight from above, warm light reflected up from the fields. */}
+    <hemisphereLight args={['#b6cef3', '#a79879', 1.19]} />
     {cascades.map(({ light, target }) => (
       <group key={light.uuid}>
         <primitive object={target} />

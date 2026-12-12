@@ -111,10 +111,13 @@ function panel(list: PartList, face: Face, material: ArchitectureMaterial, u: nu
 function windowOn(list: PartList, face: Face, style: BuildingStyle, u: number, y: number, scale: number, shutters: boolean) {
   const surround: ArchitectureMaterial = style.walls === 'timber' ? 'oak' : 'dressing';
   panel(list, face, surround, u, y, 1.2 * scale, 1.45 * scale, 0.0);
-  panel(list, face, 'glass', u, y, 0.95 * scale, 1.2 * scale, 0.05);
+  // The surround is 10 cm deep. Keep the glass in front of it and the
+  // glazing bars proud of the glass on all four wall orientations.
+  const glassFace = 0.115;
+  panel(list, face, 'glass', u, y, 0.95 * scale, 1.2 * scale, 0.1, glassFace - 0.1);
   // Glazing bars: a French casement pair with two transoms.
-  panel(list, face, 'dressing', u, y, 0.06 * scale, 1.2 * scale, 0.1, 0.03);
-  for (const t of [-0.2, 0.2]) panel(list, face, 'dressing', u, y + t * scale, 0.95 * scale, 0.05 * scale, 0.1, 0.03);
+  panel(list, face, 'dressing', u, y, 0.06 * scale, 1.2 * scale, glassFace, 0.03);
+  for (const t of [-0.2, 0.2]) panel(list, face, 'dressing', u, y + t * scale, 0.95 * scale, 0.05 * scale, glassFace, 0.03);
   panel(list, face, 'dressing', u, y - 0.8 * scale, 1.35 * scale, 0.1 * scale, 0.02, 0.14);
   if (shutters) {
     const leaf = SHUTTER[style.shutters];
@@ -129,8 +132,8 @@ function windowOn(list: PartList, face: Face, style: BuildingStyle, u: number, y
 function doorOn(list: PartList, face: Face, style: BuildingStyle, u: number, width: number, height: number) {
   const surround: ArchitectureMaterial = style.walls === 'timber' ? 'oak' : 'dressing';
   panel(list, face, surround, u, height / 2 + 0.3, width + 0.34, height + 0.2, 0);
-  panel(list, face, 'door', u, height / 2 + 0.3, width, height, 0.04);
-  for (let p = -width / 2 + 0.2; p < width / 2 - 0.1; p += 0.2) panel(list, face, 'seam', u + p, height / 2 + 0.3, 0.03, height, 0.1, 0.02);
+  panel(list, face, 'door', u, height / 2 + 0.3, width, height, 0.1, 0.02);
+  for (let p = -width / 2 + 0.2; p < width / 2 - 0.1; p += 0.2) panel(list, face, 'seam', u + p, height / 2 + 0.3, 0.03, height, 0.12, 0.02);
   // Stone step.
   panel(list, face, 'plinth', u, 0.12, width + 0.6, 0.24, 0, 0.5);
 }

@@ -51,12 +51,13 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
     const composer = new EffectComposer(gl);
     const ao = new N8AOPass(scene, camera, 1, 1);
     ao.configuration.gammaCorrection = false;
-    ao.configuration.aoRadius = 1.15;
+    ao.configuration.aoRadius = 0.72;
     ao.configuration.distanceFalloff = 1;
-    ao.configuration.intensity = 1.6;
+    ao.configuration.intensity = 2.15;
     ao.configuration.halfRes = true;
     ao.setQualityMode('Medium');
-    const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.08, 0.35, 12.0);
+    // Only the brightest cloud rims and glints contribute in normal daylight.
+    const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.085, 0.38, 0.91);
     // Blast waves bend the lit HDR image, ahead of tone mapping and grading.
     const shock = createShockwavePass();
     const output = new OutputPass();

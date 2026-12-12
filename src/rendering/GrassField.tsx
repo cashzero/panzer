@@ -2,6 +2,8 @@ import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../store';
+import { getTankDef } from '../tanks/registry';
+import { groundContacts, groundContactGLSL } from './groundContacts';
 import { getTerrainHeightTexture } from '../Terrain';
 import { SUN_DIRECTION } from './BattlefieldLighting';
 import { groundShaderInputs } from './GroundMaterial';
@@ -37,12 +39,12 @@ interface GrassLayer {
   shrink: [number, number];
 }
 
-// About 30 blades/m² near the camera, 9/m² of wider low-detail blades beyond.
-const NEAR: GrassLayer = { patch: 4, bladesPerSide: 22, segments: 4, width: 0.04, fadeIn: [0, 0], fadeOut: [15, 20], shrink: [1e4, 1e4 + 1] };
-const FAR: GrassLayer = { patch: 8, bladesPerSide: 24, segments: 1, width: 0.09, fadeIn: [15, 20], fadeOut: [1e4, 1e4 + 1], shrink: [60, 95] };
+// A narrow lens resolves the tips well past the normal transition.
+const NEAR: GrassLayer = { patch: 4, bladesPerSide: 34, segments: 4, width: 0.025, fadeIn: [0, 0], fadeOut: [14, 21], shrink: [1e4, 1e4 + 1] };
+const FAR: GrassLayer = { patch: 8, bladesPerSide: 26, segments: 1, width: 0.06, fadeIn: [14, 21], fadeOut: [1e4, 1e4 + 1], shrink: [60, 95] };
+const MAX_LOD_STRETCH = 2.65;
 /** Typical pasture height (m) before dryness, clump and crop adjustments. */
-const GRASS_HEIGHT = 0.34;
-const TRAMPLERS = 8;
+const GRASS_HEIGHT = 0.40;
 
 function createPatchGeometry(layer: GrassLayer, maxPatches: number) {
   const positions: number[] = [];
@@ -55,15 +57,18 @@ function createPatchGeometry(layer: GrassLayer, maxPatches: number) {
       const x = (bx + 0.5) * spacing, z = (bz + 0.5) * spacing;
       const base = positions.length / 3;
       for (let level = 0; level <= layer.segments; level++) {
-        for (let side = 0; side < 2; side++) {
+        // The taper ends in one point, shared by both sides.
+        const tip = level === layer.segments;
+        for (let side = 0; side < (tip ? 1 : 2); side++) {
           // y carries the height fraction along the blade.
           positions.push(x, level / layer.segments, z);
-          sides.push(side);
+          sides.push(tip ? 0.5 : side);
         }
       }
       for (let level = 0; level < layer.segments; level++) {
         const v = base + level * 2;
-        indices.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
+        indices.push(v, v + 1, v + 2);
+        if (level + 1 < layer.segments) indices.push(v + 2, v + 1, v + 3);
       }
     }
   }
@@ -81,8 +86,8 @@ function createPatchGeometry(layer: GrassLayer, maxPatches: number) {
   return { geometry, origins, spacing };
 }
 
+const lodStretch = { value: 1 };
 const grassTime = { value: 0 };
-const tramplers = { value: Array.from({ length: TRAMPLERS }, () => new THREE.Vector4(0, 0, 0, 0)) };
 const sunDirection = { value: SUN_DIRECTION.clone().normalize() };
 
 const vertexHead = /* glsl */ `
@@ -92,13 +97,13 @@ const vertexHead = /* glsl */ `
   uniform vec4 grassHeightInfo;
   uniform sampler2D groundSplat, cropSplat, woodSplat, grassAlbedo, soilAlbedo, macroAlbedo;
   uniform float groundSize;
-  uniform float grassTime;
+  uniform float grassTime, grassLodStretch;
   uniform vec4 grassFade;     // fade in start/end, fade out start/end (m)
   uniform vec2 grassShrink;   // shrink into the ground start/end (m)
   uniform vec4 grassBlade;    // width, height, root spacing, high detail (1/0)
-  uniform vec4 grassTramplers[${TRAMPLERS}];
+  ${groundContactGLSL}
   varying vec3 vGrassColour;
-  varying vec4 vGrassParams;  // height fraction, side, low detail, 0
+  varying vec4 vGrassParams;  // height fraction, side, low detail, seed head
   varying vec3 vGrassNormal2;
   ${quickGrass}
   ${meadowNoise}
@@ -129,6 +134,32 @@ const vertexBlade = /* glsl */ `
   vec4 bladeHash = hash42(grassRoot);
   // Jitter the patch grid per patch, so the layout never visibly repeats.
   grassRoot += (hash22(grassRoot + 17.31) - 0.5) * grassBlade.z * 1.6;
+  // --- Where grass grows: the ground shader's masks ---
+  vec2 splatUv = grassRoot / groundSize + 0.5;
+  vec2 field = textureLod(groundSplat, splatUv, 0.0).rg;
+  float roadDistance = (field.r - 0.5) * ${(ROAD_DISTANCE_RANGE * 2).toFixed(1)};
+  float edgeNoise = textureLod(soilAlbedo, grassRoot * 0.7, 0.0).r - 0.15;
+  vec3 crop = smoothstep(0.3, 0.7, textureLod(cropSplat, splatUv, 0.0).rgb + edgeNoise * 0.35);
+  float wood = smoothstep(0.1, 0.6, textureLod(woodSplat, splatUv, 0.0).r + edgeNoise * 0.25);
+  float yard = clamp(field.g - max(crop.r, max(crop.g, crop.b)), 0.0, 1.0);
+  float bare = smoothstep(0.8, 0.94, meadowValue(grassRoot / 11.0 + 31.0) + edgeNoise * 0.45);
+  float verge = smoothstep(0.3, 1.2, roadDistance) * (1.0 - smoothstep(2.2, 3.8, roadDistance + edgeNoise * 1.5));
+  vec2 onMap = step(abs(grassRoot), vec2(groundSize * 0.5));
+  float density = smoothstep(0.2, 1.4, roadDistance + edgeNoise * 1.8) * onMap.x * onMap.y;
+  // Farm courts, gardens and building pads are beaten earth, dug beds and paths.
+  density *= (1.0 - crop.r * 0.94) * (1.0 - wood * 0.8) * (1.0 - smoothstep(0.35, 0.6, yard)) * (1.0 - bare * 0.7);
+
+  // Level of detail: near blades leave and far blades arrive over a random band.
+  float cameraDistance = distance(cameraPosition.xz, grassRoot);
+  float lodDistance = cameraDistance / grassLodStretch;
+  float enter = mix(grassFade.x, grassFade.y, bladeHash.w);
+  float leave = mix(grassFade.z, grassFade.w, bladeHash.w);
+  if (density <= bladeHash.z || lodDistance < enter || lodDistance > leave || cameraDistance > grassShrink.y) {
+    // Every vertex of the blade is culled together. Skip the terrain,
+    // clump, wind and lighting work on paths and outside the LOD band.
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   vec3 terrainNormal;
   float groundY = grassTerrain(grassRoot, terrainNormal);
   float heightPercent = position.y;
@@ -149,28 +180,6 @@ const vertexBlade = /* glsl */ `
     }
   }
   vec4 clumpHash = hash42(clumpId + 91.7);
-
-  // --- Where grass grows: the ground shader's masks ---
-  vec2 splatUv = grassRoot / groundSize + 0.5;
-  vec2 field = textureLod(groundSplat, splatUv, 0.0).rg;
-  float roadDistance = (field.r - 0.5) * ${(ROAD_DISTANCE_RANGE * 2).toFixed(1)};
-  float edgeNoise = textureLod(soilAlbedo, grassRoot * 0.7, 0.0).r - 0.15;
-  vec3 crop = smoothstep(0.3, 0.7, textureLod(cropSplat, splatUv, 0.0).rgb + edgeNoise * 0.35);
-  float wood = smoothstep(0.1, 0.6, textureLod(woodSplat, splatUv, 0.0).r + edgeNoise * 0.25);
-  float yard = clamp(field.g - max(crop.r, max(crop.g, crop.b)), 0.0, 1.0);
-  float bare = smoothstep(0.8, 0.94, meadowValue(grassRoot / 11.0 + 31.0) + edgeNoise * 0.45);
-  float verge = smoothstep(0.3, 1.2, roadDistance) * (1.0 - smoothstep(2.2, 3.8, roadDistance + edgeNoise * 1.5));
-  vec2 onMap = step(abs(grassRoot), vec2(groundSize * 0.5));
-  float density = smoothstep(0.2, 1.4, roadDistance + edgeNoise * 1.8) * onMap.x * onMap.y;
-  // Farm courts, gardens and building pads are beaten earth, dug beds and paths.
-  density *= (1.0 - crop.r * 0.94) * (1.0 - wood * 0.8) * (1.0 - smoothstep(0.35, 0.6, yard)) * (1.0 - bare * 0.7);
-
-  // Level of detail: near blades leave and far blades arrive over a random band.
-  float cameraDistance = distance(cameraPosition.xz, grassRoot);
-  float inRange = step(mix(grassFade.x, grassFade.y, bladeHash.w), cameraDistance)
-    * step(cameraDistance, mix(grassFade.z, grassFade.w, bladeHash.w));
-  float keep = step(bladeHash.z, density) * inRange;
-
   // --- Size ---
   float dryness = meadowDryness(grassRoot);
   float bladeHeight = grassBlade.y * mix(0.7, 1.25, bladeHash.x) * mix(0.65, 1.35, clumpHash.x);
@@ -178,8 +187,16 @@ const vertexBlade = /* glsl */ `
   bladeHeight = mix(bladeHeight, 0.1 + 0.06 * bladeHash.x, crop.g);      // stubble
   bladeHeight = mix(bladeHeight, 0.55 + 0.3 * bladeHash.x, crop.b);      // standing hay
   bladeHeight *= (1.0 - wood * 0.5) * (1.0 - yard * 0.5);
-  bladeHeight *= keep * (1.0 - smoothstep(grassShrink.x, grassShrink.y, cameraDistance));
-  float bladeWidth = grassBlade.x * mix(0.75, 1.25, bladeHash.y) * mix(1.0, 0.6, crop.g) * keep;
+  // Taller seed stalks stand in small groups among the finer leaves.
+  float tuft = meadowValueB(grassRoot * 0.66);
+  float stalk = step(0.95 - 0.13 * smoothstep(0.45, 0.85, tuft), bladeHash.y)
+    * (1.0 - lowDetail) * (1.0 - crop.g);
+  float ear = stalk * smoothstep(0.58, 0.8, heightPercent);
+  bladeHeight *= mix(0.74, 1.21, tuft) * mix(1.0, 1.42, stalk);
+  bladeHeight *= 1.0 - smoothstep(grassShrink.x, grassShrink.y, cameraDistance);
+  // Limit projected width of the coarsest blades in a narrow lens.
+  float widthScale = mix(1.0, inversesqrt(grassLodStretch), lowDetail);
+  float bladeWidth = grassBlade.x * widthScale * mix(0.67, 1.27, bladeHash.y) * mix(1.0, 0.6, crop.g);
 
   // --- Colour: the ground's pasture grading, dark at the root, light at the tip ---
   vec3 scan = textureLod(grassAlbedo, grassRoot * 1.64, 5.0).rgb;
@@ -197,11 +214,12 @@ const vertexBlade = /* glsl */ `
   // colour, as a sward catches more light than the soil between its blades.
   // Blades carry a little more chroma than the averaged scan, which reads grey
   // once it is spread over thin blades; tips catch the light yellow-green.
-  bladeColour = max(mix(vec3(dot(bladeColour, vec3(0.2126, 0.7152, 0.0722))), bladeColour, 1.25), 0.0);
-  vec3 rootColour = bladeColour * 0.62;
-  vec3 tipColour = bladeColour * vec3(1.34, 1.42, 0.98);
+  bladeColour = max(mix(vec3(dot(bladeColour, vec3(0.2126, 0.7152, 0.0722))), bladeColour, 1.05), 0.0);
+  vec3 rootColour = bladeColour * 0.43;
+  vec3 tipColour = bladeColour * vec3(1.46, 1.41, 1.14);
+  tipColour = mix(tipColour, vec3(0.32, 0.246, 0.115) * mix(0.66, 1.15, bladeHash.z), ear);
   vGrassColour = mix(rootColour, tipColour, mix(easeIn(heightPercent, 1.6), heightPercent, lowDetail));
-  vGrassParams = vec4(heightPercent, xSide, lowDetail, 0.0);
+  vGrassParams = vec4(heightPercent, xSide, lowDetail, ear);
 
   // --- Shape (after Quick_Grass) ---
   vec2 fromClump = grassRoot - clumpCentre;
@@ -217,20 +235,12 @@ const vertexBlade = /* glsl */ `
   vec3 windAxis = vec3(cos(windAngle), 0.0, sin(windAngle));
 
   // Tanks flatten the grass under and around their hulls.
-  float trampleLean = 0.0;
-  vec3 trampleAxis = vec3(1.0, 0.0, 0.0);
-  for (int t = 0; t < ${TRAMPLERS}; t++) {
-    vec4 tank = grassTramplers[t];
-    if (tank.z <= 0.0) continue;
-    vec2 away = grassRoot - tank.xy;
-    float falloff = smoothstep(tank.z, tank.z * 0.55, length(away));
-    if (falloff * 1.35 > trampleLean) {
-      trampleLean = falloff * 1.35;
-      vec2 dir = normalize(away + 1e-4);
-      trampleAxis = vec3(dir.y, 0.0, -dir.x);
-    }
-  }
-  trampleLean *= heightPercent * 1.4;
+  vec2 outward;
+  float pressed = groundContact(grassRoot, outward);
+  vec3 trampleAxis = vec3(outward.y, 0.0, -outward.x);
+  float trampleLean = pressed * heightPercent * 1.45;
+  bladeHeight *= 1.0 - 0.68 * pressed;
+  vGrassColour *= 1.0 - 0.6 * pressed;
 
   float easedHeight = mix(easeIn(heightPercent, 2.0), 1.0, lowDetail);
   float curveAmount = -randomLean * easedHeight;
@@ -240,6 +250,7 @@ const vertexBlade = /* glsl */ `
   mat3 grassMat = rotateAxis(trampleAxis, -trampleLean) * rotateAxis(windAxis, windLean) * rotateY(randomAngle);
 
   float widthProfile = mix(easeOut(1.0 - heightPercent, 2.0), 1.0 - heightPercent, lowDetail);
+  widthProfile = mix(widthProfile, (0.21 + 0.55 * ear) * (1.0 - step(1.0, heightPercent)), stalk);
   vec3 bladePoint = vec3((xSide - 0.5) * bladeWidth * widthProfile, heightPercent * bladeHeight, 0.0);
   bladePoint = grassMat * (rotateX(curveAmount) * bladePoint);
   vec3 grassPosition = vec3(grassRoot.x, groundY, grassRoot.y) + bladePoint;
@@ -248,7 +259,7 @@ const vertexBlade = /* glsl */ `
   vec3 bladeNormal = vec3(0.0, -ncurve.z, ncurve.y);
   vec3 bladeNormal1 = grassMat * (rotateY(PI * 0.3) * bladeNormal);
   vec3 bladeNormal2 = grassMat * (rotateY(-PI * 0.3) * bladeNormal);
-  float bladeShare = 0.25 * (1.0 - lowDetail);
+  float bladeShare = mix(0.25, 0.12, lowDetail);
   vec3 objectNormal = normalize(mix(terrainNormal, bladeNormal1, bladeShare));
   vGrassNormal2 = normalize(normalMatrix * normalize(mix(terrainNormal, bladeNormal2, bladeShare)));
 
@@ -277,8 +288,8 @@ function grassMaterial(layer: GrassLayer, spacing: number, heightInfo: { texture
       macroAlbedo: groundShaderInputs.macroAlbedo,
       groundSize: groundShaderInputs.groundSize,
       meadowNoiseMap: getMeadowNoiseUniform(),
-      grassTime,
-      grassTramplers: tramplers,
+      grassTime, grassLodStretch: lodStretch,
+      groundContacts,
       grassSunDirection: sunDirection,
       grassFade: { value: new THREE.Vector4(layer.fadeIn[0], layer.fadeIn[1], layer.fadeOut[0], layer.fadeOut[1]) },
       grassShrink: { value: new THREE.Vector2(layer.shrink[0], layer.shrink[1]) },
@@ -311,15 +322,20 @@ function grassMaterial(layer: GrassLayer, spacing: number, heightInfo: { texture
       `)
       .replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
+        // A far triangle stands in for a tuft of blades. Break up the
+        // grazing glint that identical terrain normals give an entire field.
+        float glint = mix(0.58, 0.16, vGrassParams.z) * mix(0.35, 1.0, vGrassParams.x);
+        reflectedLight.directSpecular *= glint;
+        reflectedLight.indirectSpecular *= glint;
         // Sunlight scattering through blades seen against the sun (Quick_Grass).
         vec3 sunView = normalize((viewMatrix * vec4(grassSunDirection, 0.0)).xyz);
         float backLight = clamp((dot(geometryViewDir, -sunView) + 0.5) / 1.5, 0.0, 1.0);
         // Restrained, so a field seen against the sun glows at its tips instead of turning white.
-        reflectedLight.indirectDiffuse += vec3(1.0, 0.9, 0.75) * backLight * backLight * backLight * 0.4
-          * BRDF_Lambert(diffuseColor.rgb) * vGrassParams.x * (1.0 - vGrassParams.z);
+        reflectedLight.indirectDiffuse += vec3(1.0, 0.9, 0.75) * (0.18 + backLight * backLight * 1.14) * mix(0.14, 1.0, sunCascadeShadow)
+          * BRDF_Lambert(diffuseColor.rgb) * vGrassParams.x * (1.0 + vGrassParams.w * 0.65);
       `);
   };
-  material.customProgramCacheKey = () => `grass-blades-v1-${layer.segments}`;
+  material.customProgramCacheKey = () => `grass-blades-v3-${layer.segments}`;
   return material;
 }
 
@@ -336,13 +352,13 @@ export function GrassField({ visible = true }: { visible?: boolean }) {
   const layers = useMemo(() => {
     const heightInfo = getTerrainHeightTexture();
     return [NEAR, FAR].map((layer) => {
-      const reach = Math.max(layer.fadeOut[1] < 1e4 ? layer.fadeOut[1] : layer.shrink[1], 1);
+      const reach = Math.min(layer.fadeOut[1] * MAX_LOD_STRETCH, layer.shrink[1]);
       const perSide = 2 * Math.ceil(reach / layer.patch) + 2;
       const { geometry, origins, spacing } = createPatchGeometry(layer, perSide * perSide);
       const mesh = new THREE.Mesh(geometry, grassMaterial(layer, spacing, heightInfo));
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
-      return { layer, mesh, origins, reach, perSide, heightInfo };
+      return { layer, mesh, origins, heightInfo };
     });
   }, [roadNetwork, buildings]);
 
@@ -355,28 +371,34 @@ export function GrassField({ visible = true }: { visible?: boolean }) {
     grassTime.value = reducedMotion.matches ? 0 : clock.elapsedTime;
     const ready = groundShaderInputs.groundSplat.value !== null;
 
-    // Tanks near the camera flatten the grass around them.
-    const state = useGameStore.getState();
-    const tanks = [state.playerTank, ...state.allies, ...state.enemies]
-      .map((tank) => ({ x: tank.position.x, z: tank.position.z, d: Math.hypot(tank.position.x - camera.position.x, tank.position.z - camera.position.z) }))
-      .filter((tank) => tank.d < 90)
-      .sort((a, b) => a.d - b.d);
-    tramplers.value.forEach((slot, i) => {
-      const tank = tanks[i];
-      if (tank) slot.set(tank.x, tank.z, 3.2, 0); else slot.set(0, 0, 0, 0);
-    });
-
     if (!visible) {
+      groundContacts.value[0].set(0, 0, 0, 0);
       for (const { mesh } of layers) mesh.visible = false;
       return;
     }
+    // Tanks near the camera flatten the grass around them.
+    const state = useGameStore.getState();
+    const tanks = [state.playerTank, ...state.allies, ...state.enemies]
+      .map((tank) => ({ tank, d: Math.hypot(tank.position.x - camera.position.x, tank.position.z - camera.position.z) }))
+      .filter((tank) => tank.d < 90)
+      .sort((a, b) => a.d - b.d);
+    groundContacts.value.forEach((slot, i) => {
+      const tank = tanks[i]?.tank;
+      if (!tank) return slot.set(0, 0, 0, 0);
+      const width = getTankDef(tank.tankType).trackWidth;
+      slot.set(tank.position.x, tank.position.z, Math.cos(tank.rotation) / width, -Math.sin(tank.rotation) / width);
+    });
+    camera.updateMatrixWorld();
     _frustum.setFromProjectionMatrix(_matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const { layer, mesh, origins, reach, perSide, heightInfo } of layers) {
+    const fov = (camera as THREE.PerspectiveCamera).fov;
+    lodStretch.value = THREE.MathUtils.clamp(Math.tan(Math.PI / 6) / Math.tan(THREE.MathUtils.degToRad(fov) / 2), 1, MAX_LOD_STRETCH);
+    for (const { layer, mesh, origins, heightInfo } of layers) {
       mesh.visible = ready;
       if (!ready) continue;
       const originX = Math.floor(camera.position.x / layer.patch) * layer.patch;
       const originZ = Math.floor(camera.position.z / layer.patch) * layer.patch;
-      const half = perSide / 2;
+      const reach = Math.min(layer.fadeOut[1] * lodStretch.value, layer.shrink[1]);
+      const half = Math.ceil(reach / layer.patch) + 1;
       let count = 0;
       for (let j = -half; j < half; j++) {
         for (let i = -half; i < half; i++) {
@@ -388,7 +410,7 @@ export function GrassField({ visible = true }: { visible?: boolean }) {
           // Far patches whose farthest corner is inside the near layer hold no blades.
           const fx = Math.max(Math.abs(x - camera.position.x), Math.abs(x + layer.patch - camera.position.x));
           const fz = Math.max(Math.abs(z - camera.position.z), Math.abs(z + layer.patch - camera.position.z));
-          if (Math.hypot(fx, fz) < layer.fadeIn[0]) continue;
+          if (Math.hypot(fx, fz) < layer.fadeIn[0] * lodStretch.value) continue;
           _box.min.set(x - 1, heightInfo.minHeight - 1, z - 1);
           _box.max.set(x + layer.patch + 1, heightInfo.maxHeight + 1.5, z + layer.patch + 1);
           if (!_frustum.intersectsBox(_box)) continue;
@@ -398,7 +420,7 @@ export function GrassField({ visible = true }: { visible?: boolean }) {
       (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = count;
       origins.needsUpdate = true;
     }
-  });
+  }, 0.25); // Cull after the camera moves, before the sky and world passes.
 
   return <>{layers.map(({ mesh }) => <primitive key={mesh.uuid} object={mesh} />)}</>;
 }
