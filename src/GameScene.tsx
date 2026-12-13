@@ -21,12 +21,13 @@ import { resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, r
 import { BattleMapGrid, MapCameraController } from './MapMode';
 import { MapMarker } from './MapMarker';
 import { getTankDef } from './tanks/registry';
-import { computeTerrainOrientation, computeTrackMovement, updateGunSway, computeEngineState, computeBodyRock, computeTrackTargets, accelerateTrackSpeeds, computeDriveTrackSpeeds, limitTrackYawRate } from './tankPhysics';
+import { computeRide, computeTrackMovement, updateGunSway, computeEngineState, computeTrackTargets, accelerateTrackSpeeds, computeDriveTrackSpeeds, limitTrackYawRate } from './tankPhysics';
 import { useInput } from './useInput';
 import { fireTank, updatePlayerBurst } from './firing';
 import { computeTurretAiming, GUN_LAID_TOLERANCE, GUN_SETTLE_TIME, GUN_STILL_RATE } from './turretAiming';
 import { computeAimGunPivotWorld, computeAimPoint } from './aimPoint';
 import { updateCamera } from './CameraController';
+import { shotKick } from './rendering/recoil';
 import { Trees, Understory } from './TreeRenderer';
 import { ForestScreen } from './rendering/ForestScreen';
 import { WorldDressing } from './rendering/WorldDressing';
@@ -147,7 +148,7 @@ function AudioSync() {
         position: toAudioVec3(tank.position),
         speed: tank.speed,
         maxSpeed: def.maxSpeed,
-        turnRate: ((tank.rightTrackSpeed || 0) - (tank.leftTrackSpeed || 0)) / def.trackWidth,
+        turnRate: ((tank.leftTrackSpeed || 0) - (tank.rightTrackSpeed || 0)) / def.trackWidth,
         weight: def.weight,
         destroyed: tank.destroyed,
       };
@@ -205,6 +206,7 @@ function PlayerController() {
   const hullYawRate = useRef(0);
   // Smoothed height of the third-person orbit centre.
   const cameraAnchorY = useRef<number | null>(null);
+  const [reducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
   // How long the gun has been laid on the held left-button aim and not moving.
   const gunSettledFor = useRef(0);
 
@@ -223,9 +225,12 @@ function PlayerController() {
     const braking = !!input.keys.current['KeyX'];
     const throttle = braking ? 0 : (input.keys.current['KeyW'] ? 1 : 0) - (input.keys.current['KeyS'] ? 1 : 0);
     const steering = braking ? 0 : (input.keys.current['KeyA'] ? 1 : 0) - (input.keys.current['KeyD'] ? 1 : 0);
-    const deceleration = playerDef.deceleration * (braking ? GAME_CONFIG.tank.drive.brakeDecelerationScale : 1);
+    const drive = GAME_CONFIG.tank.drive;
+    const coast = playerDef.deceleration * drive.coastScale;
+    const deceleration = braking ? coast * drive.brakeDecelerationScale : throttle === 0 ? coast : playerDef.deceleration;
 
     const trackDestroyed = player.trackDestroyed ?? { left: false, right: false };
+    const gauge = playerDef.trackFootprint?.gauge ?? playerDef.trackWidth;
     let trackSpeeds;
     if (trackDestroyed.left || trackDestroyed.right) {
       // A thrown track leaves only the other one driving: the hull pivots about the dead side.
@@ -238,14 +243,14 @@ function PlayerController() {
         trackDestroyed,
       });
       trackSpeeds = limitTrackYawRate(accelerateTrackSpeeds({
-        currentLeft: player.leftTrackSpeed || 0,
-        currentRight: player.rightTrackSpeed || 0,
+        currentLeft: trackDestroyed.left ? 0 : player.leftTrackSpeed,
+        currentRight: trackDestroyed.right ? 0 : player.rightTrackSpeed,
         targetLeft: trackTargets.left,
         targetRight: trackTargets.right,
         acceleration: playerDef.acceleration,
         deceleration,
         delta,
-      }), playerDef.trackWidth, playerDef.turnRateLimit);
+      }), gauge, playerDef.turnRateLimit);
     } else {
       trackSpeeds = computeDriveTrackSpeeds({
         throttle, steering,
@@ -253,7 +258,7 @@ function PlayerController() {
         maxReverseSpeed: playerDef.maxReverseSpeed,
         acceleration: playerDef.acceleration,
         deceleration,
-        trackWidth: playerDef.trackWidth,
+        trackWidth: gauge,
         turnRateLimit: playerDef.turnRateLimit,
         rotationalInertia: playerDef.rotationalInertia,
         currentLeft: player.leftTrackSpeed || 0,
@@ -266,7 +271,8 @@ function PlayerController() {
     const rightSpeed = trackSpeeds.right;
 
     // Calculate tank movement from track speeds
-    const movement = computeTrackMovement(leftSpeed, rightSpeed, player.position, player.rotation, delta, playerDef.trackWidth, playerDef.turnRateLimit, hullYawRate.current, playerDef.rotationalInertia);
+    const movement = computeTrackMovement(leftSpeed, rightSpeed, player.position, player.rotation, delta, gauge,
+      playerDef.turnRateLimit, trackDestroyed.left && trackDestroyed.right ? 0 : hullYawRate.current, playerDef.rotationalInertia);
     const { forwardSpeed, rotationSpeed } = movement;
     hullYawRate.current = rotationSpeed;
     let newRot = movement.rotation;
@@ -299,14 +305,7 @@ function PlayerController() {
       useGameStore.getState().spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
     }
 
-    newPos.y = getTerrainHeight(newPos.x, newPos.z);
-
-    // Calculate pitch and roll based on terrain
-    const orientation = computeTerrainOrientation(newPos, newRot, playerDef.trackWidth);
-    const bodyRock = computeBodyRock(forwardSpeed, playerDef.maxSpeed, rotationSpeed, state.clock.elapsedTime);
-    const pitch = orientation.pitch + bodyRock.pitchOffset;
-    const roll = orientation.roll + bodyRock.rollOffset;
-    newPos.y = orientation.adjustedY + bodyRock.yOffset;
+    const { ride, pitch, roll } = computeRide(player, playerDef, newPos, newRot, forwardSpeed, delta);
 
     // Engine Simulation
     const engine = computeEngineState(
@@ -476,6 +475,7 @@ function PlayerController() {
       designatedAimTarget,
       gunnerAimTarget: actualGunAimTarget,
       shakeIntensity,
+      shotKick: reducedMotion.matches ? 0 : shotKick(Date.now() - player.lastFireTime, playerDef.caliber / 75),
       gunnerZoom: useGameStore.getState().gunnerZoom,
       smoothZoom: previousViewMode.current === 'gunner',
       delta,
@@ -495,6 +495,7 @@ function PlayerController() {
     }
 
     updatePlayer({
+      ride,
       position: newPos,
       rotation: newRot,
       pitch,

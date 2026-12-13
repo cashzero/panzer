@@ -12,6 +12,7 @@ export interface CameraParams {
   designatedAimTarget?: THREE.Vector3;
   gunnerAimTarget?: THREE.Vector3;
   shakeIntensity?: number;
+  shotKick?: number;
   gunnerZoom?: number; // index into GUNNER_ZOOM_LEVELS
   smoothZoom?: boolean; // ease between gunner zoom steps instead of snapping
   delta?: number;
@@ -39,7 +40,13 @@ export function updateCamera(params: CameraParams): void {
       : targetFov;
   }
 
-  // Apply screen shake
+  // Pitch the rendered view briefly without moving the camera off its anchor.
+  // Scale by the projection so zooming in does not magnify the kick.
+  if (params.shotKick) {
+    camera.rotateX(Math.atan(params.shotKick * Math.tan(THREE.MathUtils.degToRad(perspective.fov) * 0.5)));
+  }
+
+  // External impacts and nearby explosions.
   if (shakeIntensity > 0) {
     const maxOffset = shakeIntensity * 1.2;
     const shakeX = (Math.random() * 2 - 1) * maxOffset;

@@ -3,6 +3,7 @@ import { Vector3, Euler } from 'three';
 import * as THREE from 'three';
 import { v4 as uuidv4 } from 'uuid';
 import { GAME_CONFIG } from './config';
+import type { Ride } from './vehicleMotion';
 import { audioManager, toAudioVec3, type AudioSource } from './audio';
 import type { ArmorPlateHitInfo } from './armorModel';
 import { getTankDef, getAllTankDefs } from './tanks/registry';
@@ -45,6 +46,13 @@ export interface Particle {
   position: Vector3;
   normal?: Vector3;
   scale?: number;
+  impact?: {
+    projectileId: string;
+    /** Travel along the ground, or the outgoing direction of a ricochet. */
+    direction?: Vector3;
+    building?: boolean;
+    blast?: boolean;
+  };
   createdAt: number;
 }
 
@@ -97,6 +105,7 @@ export interface TankData {
   camouflage: string; // scheme id from the tank's camouflage list
   destroyed: boolean;
   destroyedAt: number; // timestamp when tank was destroyed (0 if alive)
+  /** Animation clock for each round, independent of the player's reload clock. */
   lastFireTime: number;
 
   // Track state
@@ -119,6 +128,7 @@ export interface TankData {
   alertedAt?: number; // timestamp of last hit
 
   // Physics properties
+  ride?: Ride;
   speed: number;
   engineRPM: number;
   gear: number;
@@ -153,16 +163,8 @@ function spawnTankDestructionEffect(
   spawnParticle: GameState['spawnParticle'],
   position: Vector3,
 ) {
-  const bursts = [
-    { offset: new Vector3(0, 1.85, 0), scale: 2.2 },
-    { offset: new Vector3(1.0, 1.35, 0.65), scale: 1.1 },
-    { offset: new Vector3(-0.95, 1.25, -0.7), scale: 1.0 },
-    { offset: new Vector3(0.35, 2.15, -0.95), scale: 0.9 },
-  ];
-
-  for (const burst of bursts) {
-    spawnParticle('tank_explosion', position.clone().add(burst.offset), new Vector3(0, 1, 0), burst.scale);
-  }
+  // One light and pressure wave per wreck. The renderer staggers the fire and smoke.
+  spawnParticle('tank_explosion', position.clone().add(new Vector3(0, 1.6, 0)), new Vector3(0, 1, 0), 1.45);
 }
 
 function cloneAmmoSpec(ammoSpec: TankAmmoSpec): TankAmmoSpec {
@@ -254,7 +256,7 @@ interface GameState {
   spawnEnemy: (position: Vector3, tankType?: string) => void;
   spawnAlly: (position: Vector3, tankType?: string) => void;
   updateAlly: (id: string, updates: Partial<TankData>) => void;
-  spawnParticle: (type: Particle['type'], position: Vector3, normal?: Vector3, scale?: number) => void;
+  spawnParticle: (type: Particle['type'], position: Vector3, normal?: Vector3, scale?: number, impact?: Particle['impact']) => void;
   removeParticle: (id: string) => void;
   toggleAmmo: () => void;
   toggleViewMode: () => void;
@@ -874,11 +876,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  spawnParticle: (type, position, normal, scale) => {
+  spawnParticle: (type, position, normal, scale, impact) => {
     set((state) => ({
       particles: [
         ...state.particles,
-        { id: uuidv4(), type, position, normal, scale, createdAt: Date.now() },
+        { id: uuidv4(), type, position, normal, scale, impact, createdAt: Date.now() },
       ],
     }));
   },
@@ -958,6 +960,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   fireProjectile: (pos, vel, type, ammoSpec, dmg, firedBy, caliber, weapon = 'gun') => {
     const scale = caliber / 75;
     const now = Date.now();
+    const shot = { ...markTankUnderCombatPressure(now), lastFireTime: now };
     set((state) => ({ battleStats: withShot(state.battleStats, firedBy, weapon) }));
     set((state) => {
       const projectile = {
@@ -977,10 +980,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (firedBy === 'player') {
         return {
           projectiles: [...state.projectiles, projectile],
-          playerTank: {
-            ...state.playerTank,
-            ...markTankUnderCombatPressure(now),
-          },
+          playerTank: { ...state.playerTank, ...shot },
         };
       }
 
@@ -988,7 +988,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         return {
           projectiles: [...state.projectiles, projectile],
           allies: state.allies.map((ally) => ally.id === firedBy
-            ? { ...ally, ...markTankUnderCombatPressure(now) }
+            ? { ...ally, ...shot }
             : ally),
         };
       }
@@ -996,7 +996,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       return {
         projectiles: [...state.projectiles, projectile],
         enemies: state.enemies.map((enemy) => enemy.id === firedBy
-          ? { ...enemy, ...markTankUnderCombatPressure(now) }
+          ? { ...enemy, ...shot }
           : enemy),
       };
     });
@@ -1109,8 +1109,10 @@ export const useGameStore = create<GameState>((set, get) => ({
     // Remove projectile
     set((s) => ({ projectiles: s.projectiles.filter((p) => p.id !== projectileId) }));
 
-    if (hitTankId === 'ground') {
-      get().spawnParticle(projectile.type === 'HE' ? 'he_hit_ground' : 'hit_ground', hitPoint.clone(), hitNormal, scale);
+    if (hitTankId === 'ground' || hitTankId === 'building') {
+      get().spawnParticle(projectile.type === 'HE' ? 'he_hit_ground' : 'hit_ground', hitPoint.clone(), hitNormal, scale, {
+        projectileId, direction: projectile.velocity.clone().normalize(), building: hitTankId === 'building',
+      });
       audioManager.playImpact({
         position: toAudioVec3(hitPoint),
         normal: toAudioVec3(hitNormal),
@@ -1149,7 +1151,10 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     // Auto-ricochet — spawn visible bouncing shell
     if (isAutoRicochet) {
-      get().spawnParticle('ricochet_impact', hitPoint.clone(), hitNormal, scale);
+      const reflected = computeReflectedVelocity(projectile.velocity, hitNormal);
+      get().spawnParticle('ricochet_impact', hitPoint.clone(), hitNormal, scale, {
+        projectileId, direction: reflected.clone().normalize(),
+      });
       get().addMessage(`Ricochet! (${Math.round(angleDeg)}° on ${faceName})`, '#ffaa00');
       get().recordHit(projectile.firedBy, hitTankId, { weapon: projectile.weapon, penetrated: false, damage: 0, killed: false });
       if (hitTankId === 'player') get().triggerCameraShake(0.4 * scale);
@@ -1165,10 +1170,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       });
 
       // Create reflected projectile so the shell visibly bounces away
-      const reflected = computeReflectedVelocity(projectile.velocity, hitNormal);
       set((s) => ({
         projectiles: [...s.projectiles, {
-          id: uuidv4(), origin: projectile.position.clone(), position: projectile.position.clone(), velocity: reflected,
+          id: uuidv4(), origin: hitPoint.clone(), position: hitPoint.clone(), velocity: reflected,
           type: projectile.type, ammoSpec: projectile.ammoSpec, damage: 0, caliber: projectile.caliber,
           firedBy: projectile.firedBy, weapon: projectile.weapon, ricochet: true, createdAt: Date.now(),
         }],
@@ -1184,7 +1188,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     if (actualPen > effectiveArmor) {
       // Penetration!
-      get().spawnParticle(projectile.type === 'HE' ? 'he_hit_penetrate' : 'hit_penetrate', hitPoint.clone(), hitNormal, scale);
+      get().spawnParticle(projectile.type === 'HE' ? 'he_hit_penetrate' : 'hit_penetrate', hitPoint.clone(), hitNormal, scale, { projectileId });
       audioManager.playImpact({
         position: toAudioVec3(hitPoint),
         normal: toAudioVec3(hitNormal),
@@ -1248,7 +1252,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
     } else {
       // Non-penetration
-      get().spawnParticle('non_pen_impact', hitPoint.clone(), hitNormal, scale);
+      get().spawnParticle('non_pen_impact', hitPoint.clone(), hitNormal, scale, { projectileId, blast: projectile.type === 'HE' });
       if (hitTankId === 'player') get().triggerCameraShake(0.5 * scale);
       audioManager.playImpact({
         position: toAudioVec3(hitPoint),

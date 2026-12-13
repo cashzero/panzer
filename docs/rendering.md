@@ -129,9 +129,13 @@ zoomed), where they fade out.
 - `src/tanks/core/MergedSlot.tsx`: in the battlefield (`merged` prop from
   `Tank.tsx`), each tank slot renders its authored part tree into a detached
   group, then draws one mesh per material class. Paint variation moves into
-  vertex colours; classes share one material across all tanks. Textured track
-  materials stay per tank so their scroll animation keeps working. Rebuilds
+  vertex colours. Classes share one material across all tanks. Rebuilds
   happen only when colour, destroyed or track-damage state changes.
+- `src/tanks/core/runningGear.ts` fits one loop of instanced shoes per side
+  to the model's extruded belt. Each wheel axle has one bone in the merged
+  batches, with fixed parts bound to the root. The far model skips the shoes
+  and skinning. Both come back at the current signed travel distance.
+  Static previews use the original tread nodes.
 - Far LOD: parts with a bounding radius under 0.12 m are dropped beyond 160 m
   (140 m to return), measured after normalising by the camera FOV so a zoomed
   gunner sight keeps full detail. The far LOD casts no shadow.

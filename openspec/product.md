@@ -18,7 +18,9 @@ This app is a WW2 tank battle simulator. All visual design - UI, HUD, color pale
 
 ## Movement And Steering
 
-- Tank steering should feel like a heavy tracked vehicle rather than a neutral-spin arcade vehicle.
+- Tanks build speed progressively and carry momentum after throttle release. A direction change slows the tank through a stop before it reverses.
+- Acceleration lifts the nose, braking dips it and turns lean the hull outward. The suspension settles more slowly on heavy vehicles. Tracks follow the terrain while the hull moves above them.
+- At close range each belt circulates with the distance its side covers. The wheels rotate with the belt. The two sides move in opposite directions during a stationary pivot.
 - Stationary pivot turning remains available for alignment, but it is slower and less effective than low-speed forward steering.
 - Low-speed forward motion is the most effective steering regime for normal driving.
 - Steering while moving may trade a small amount of speed for a tighter line, preserving momentum without excessive understeer.
@@ -186,11 +188,14 @@ Toggle with `M`. Provides a top-down tactical view of the battlefield.
 
 ## Effects And Feedback
 
-- Effects should make ballistic outcomes readable: penetration, ricochet, ground strike, explosion, and movement state must feel visually distinct.
+- Firing, impacts, explosions and movement should be visually distinct even at a distance.
+- A shot shows a short forward flash and spreading smoke. A penetration leaves a glow and dark smoke, a stopped round scatters sparks across the surface, and a ricochet sends sparks along the departing tracer.
+- Misses show what the shell struck. Earth and road dust rise from the ground, while a building sheds chips and pale dust.
 - Every shell in flight shows a tracer so its trajectory and impact direction can be read, including shots fired by other tanks.
 - Ground strikes leave temporary craters. Flashes from firing and impacts briefly light the surroundings.
 - German tanks of 1943-44 carry Zimmerit paste on their armour when shown in their late-war schemes.
 - Effects keep physical scale: an armour hit flashes about the size of the plate it strikes and never shines through the hull, thrown earth lands as clods, and a destroyed tank goes up in a rolling fireball that turns into a column of black smoke. Distant hits stay readable as points of light rather than growing into blobs.
 - Track effects match the ground: dust on roads, torn turf on grass, and mud clods on soil. Moving tanks leave temporary track marks.
 - Camera shake, particles, smoke, and dust should enhance impact without hiding core combat information.
+- Firing rocks the hull in the direction set by the turret while the tracks stay planted. The brief camera kick should feel consistent at every zoom level and respect reduced motion.
 - Visual feedback should stay consistent between third-person, gunner view, and map-driven command flow.

@@ -8,10 +8,7 @@ import { getTankDef } from '../tanks/registry';
 import { getTerrainHeight } from '../Terrain';
 import { sampleGroundSurface } from '../groundSurface';
 
-/**
- * Tank specs only carry the track gauge (centre-to-centre), so the belt width and
- * ground-contact length are estimated from it. Close for the Sherman, Panzer and Tiger families.
- */
+/** Fallback for renderers without an authored belt contour. */
 export function estimateTrackFootprint(gauge: number) {
   return {
     gauge,
@@ -238,7 +235,8 @@ export function TrackMarks() {
     const visit = (tank: TankData) => {
       if (tank.destroyed) return;
       seen.add(tank.id);
-      const { gauge, beltWidth } = estimateTrackFootprint(getTankDef(tank.tankType).trackWidth);
+      const def = getTankDef(tank.tankType);
+      const { gauge, beltWidth } = def.trackFootprint ?? estimateTrackFootprint(def.trackWidth);
       const fx = Math.sin(tank.rotation);
       const fz = Math.cos(tank.rotation);
       const half = gauge / 2;

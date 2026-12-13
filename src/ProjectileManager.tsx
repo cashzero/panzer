@@ -111,7 +111,7 @@ export function ProjectileManager() {
         const { spawnParticle, updateTree, removeProjectile } = useGameStore.getState();
         const tree = trees[treeHit.treeIndex];
         const fallDirection = Math.atan2(ray.direction.x, ray.direction.z);
-        spawnParticle('tree_hit', treeHit.point.clone(), treeHit.normal, (p.caliber || 75) / 75);
+        spawnParticle('tree_hit', treeHit.point.clone(), treeHit.normal, (p.caliber || 75) / 75, { projectileId: p.id });
         updateTree(treeHit.treeIndex, {
           health: 0,
           fallen: true,
@@ -127,14 +127,14 @@ export function ProjectileManager() {
       const forestStrike = forest && forestStrikeAlong(forest, prevPos, nextPos, getTerrainHeight);
       if (forestStrike) {
         const { spawnParticle, removeProjectile } = useGameStore.getState();
-        spawnParticle('tree_hit', forestStrike, rayDir.clone().negate(), (p.caliber || 75) / 75);
+        spawnParticle('tree_hit', forestStrike, rayDir.clone().negate(), (p.caliber || 75) / 75, { projectileId: p.id });
         removeProjectile(p.id);
         return;
       }
 
       const buildingHit = checkBuildingCollision(ray, rayLength, useGameStore.getState().buildings);
       if (buildingHit) {
-        handleHit(p.id, 'ground', buildingHit.point, buildingHit.normal);
+        handleHit(p.id, 'building', buildingHit.point, buildingHit.normal);
         return;
       }
 

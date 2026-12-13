@@ -7,7 +7,7 @@ import { getTerrainHeight } from './Terrain';
 import { steerDirectionAroundBuildings } from './buildings';
 import { chooseAvoidanceDirection, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
 import { getTankDef } from './tanks/registry';
-import { computeTerrainOrientation, computeTrackMovement, computeBodyRock } from './tankPhysics';
+import { computeAiMovement, computeRide } from './tankPhysics';
 import { computeMuzzleAndDirection, applyDispersion } from './firing';
 import { ensureAiAccuracyState, getAiFireDispersion, layGun, registerAiShot, tankVelocity, type AiAccuracyState, type AiAimOffset } from './aiAccuracy';
 import { clampGunElevation } from './turretAiming';
@@ -116,7 +116,8 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
   const lastKnown = useRef<Record<string, KnownPosition>>({});
   const battle = useRef('');
 
-  useFrame((state, delta) => {
+  useFrame((_, frameDelta) => {
+    const delta = Math.min(frameDelta, GAME_CONFIG.physics.maxFrameDelta);
     const {
       playerTank: player,
       enemies,
@@ -366,37 +367,8 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
         command = steerTracks(tank.rotation, tank.rotation + Math.PI + 0.6, def.maxReverseSpeed, def.trackWidth, true);
       }
 
-      let { forwardSpeed, rotationSpeed, leftSpeed, rightSpeed } = command;
-      let newRot = tank.rotation;
-      let newPos = tank.position.clone();
-
-      // Track damage: destroyed tracks cannot move
-      if (tank.trackDestroyed?.left) leftSpeed = 0;
-      if (tank.trackDestroyed?.right) rightSpeed = 0;
-
-      // Derive actual movement from track speeds
-      if (tank.trackDestroyed?.left && tank.trackDestroyed?.right) {
-        forwardSpeed = 0;
-        rotationSpeed = 0;
-      } else if (tank.trackDestroyed?.left) {
-        forwardSpeed = 0;
-        rotationSpeed = rightSpeed > 0 ? -0.5 : rightSpeed < 0 ? 0.5 : 0;
-      } else if (tank.trackDestroyed?.right) {
-        forwardSpeed = 0;
-        rotationSpeed = leftSpeed > 0 ? 0.5 : leftSpeed < 0 ? -0.5 : 0;
-      } else {
-        const prevRotSpeed = ((tank.rightTrackSpeed || 0) - (tank.leftTrackSpeed || 0)) / def.trackWidth;
-        const mov = computeTrackMovement(leftSpeed, rightSpeed, newPos, newRot, delta, def.trackWidth, def.turnRateLimit, prevRotSpeed, def.rotationalInertia);
-        newPos = mov.position;
-        newRot = mov.rotation;
-        forwardSpeed = mov.forwardSpeed;
-        rotationSpeed = mov.rotationSpeed;
-      }
-
-      if (tank.trackDestroyed?.left || tank.trackDestroyed?.right) {
-        // Single/no track: apply manual rotation only
-        newRot += rotationSpeed * delta;
-      }
+      const { position: newPos, rotation: newRot, forwardSpeed, leftSpeed, rightSpeed } =
+        computeAiMovement(tank, def, command, delta);
 
       // Snap to terrain
       newPos.y = getTerrainHeight(newPos.x, newPos.z);
@@ -420,14 +392,7 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
         useGameStore.getState().spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
       }
 
-      newPos.y = getTerrainHeight(newPos.x, newPos.z);
-
-      // Calculate pitch and roll based on terrain
-      const orientation = computeTerrainOrientation(newPos, newRot, def.trackWidth);
-      const bodyRock = computeBodyRock(forwardSpeed, def.maxSpeed, rotationSpeed, state.clock.elapsedTime);
-      const pitch = orientation.pitch + bodyRock.pitchOffset;
-      const roll = orientation.roll + bodyRock.rollOffset;
-      newPos.y = orientation.adjustedY + bodyRock.yOffset;
+      const { ride, pitch, roll } = computeRide(tank, def, newPos, newRot, forwardSpeed, delta);
 
       // Lay the gun on the target, or on where the enemy was last reported.
       let newTurretRot = tank.turretRotation;
@@ -456,6 +421,7 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
       }
 
       updateUnit(tank.id, {
+        ride,
         position: newPos,
         rotation: newRot,
         pitch: pitch,
@@ -492,7 +458,6 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
 
         const velocity = dir.clone().multiplyScalar(def.weapons.AP.velocity);
         fireProjectile(pos, velocity, 'AP', def.weapons.AP, def.weapons.AP.damage, tank.id, def.caliber, weaponClassOf(def));
-        updateUnit(tank.id, { lastFireTime: now });
         registerAiShot(accuracyState.current, aimOffsets.current, tank.id, target.id);
         audioManager.playShot({
           source: force === 'enemy' ? 'enemy' : 'ally',

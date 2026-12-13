@@ -274,8 +274,8 @@ export function steerTracks(
   return {
     forwardSpeed,
     rotationSpeed,
-    leftSpeed: forwardSpeed - rotationSpeed * trackWidth / 2,
-    rightSpeed: forwardSpeed + rotationSpeed * trackWidth / 2,
+    leftSpeed: forwardSpeed + rotationSpeed * trackWidth / 2,
+    rightSpeed: forwardSpeed - rotationSpeed * trackWidth / 2,
   };
 }
 
@@ -291,8 +291,8 @@ export function turnInPlace(rotation: number, heading: number, trackWidth: numbe
   return {
     forwardSpeed: 0,
     rotationSpeed,
-    leftSpeed: -rotationSpeed * trackWidth / 2,
-    rightSpeed: rotationSpeed * trackWidth / 2,
+    leftSpeed: rotationSpeed * trackWidth / 2,
+    rightSpeed: -rotationSpeed * trackWidth / 2,
   };
 }
 

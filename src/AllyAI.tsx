@@ -7,7 +7,7 @@ import { getTerrainHeight } from './Terrain';
 import { steerDirectionAroundBuildings, type BuildingInstance } from './buildings';
 import { chooseAvoidanceDirection, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
 import { getTankDef } from './tanks/registry';
-import { computeTerrainOrientation, computeTrackMovement, computeBodyRock } from './tankPhysics';
+import { computeAiMovement, computeRide } from './tankPhysics';
 import { computeMuzzleAndDirection, applyDispersion } from './firing';
 import { ensureAiAccuracyState, getAiFireDispersion, layGun, registerAiShot, tankVelocity, type AiAccuracyState, type AiAimOffset } from './aiAccuracy';
 import { clampGunElevation } from './turretAiming';
@@ -153,7 +153,8 @@ export function AllyAI() {
   const lastRotations = useRef<Record<string, number>>({});
   const targets = useRef<Record<string, string | null>>({});
 
-  useFrame((state, delta) => {
+  useFrame((_, frameDelta) => {
+    const delta = Math.min(frameDelta, GAME_CONFIG.physics.maxFrameDelta);
     const store = useGameStore.getState();
       const {
         playerTank: player,
@@ -227,74 +228,30 @@ export function AllyAI() {
       );
       const engagementTarget = canEngage ? closestEnemy : null;
 
-      let forwardSpeed = 0;
-      let rotationSpeed = 0;
-      let newRot = ally.rotation;
-      let newPos = ally.position.clone();
-      let leftSpeed = 0;
-      let rightSpeed = 0;
+      let command = HOLD;
       const allTanks = [player, ...enemies, ...allies];
 
       if (moveOrder === 'move' && waypoint) {
-          const moveResult = computeMoveToPoint(ally, new THREE.Vector3(waypoint.x, waypoint.y, waypoint.z), allyDef, buildings, trees, allTanks, steering);
-        forwardSpeed = moveResult.forwardSpeed;
-        rotationSpeed = moveResult.rotationSpeed;
-        leftSpeed = moveResult.leftSpeed;
-        rightSpeed = moveResult.rightSpeed;
+        const moveResult = computeMoveToPoint(ally, new THREE.Vector3(waypoint.x, waypoint.y, waypoint.z), allyDef, buildings, trees, allTanks, steering);
+        command = moveResult;
 
         if (moveResult.arrived) {
           clearAllyWaypoint(ally.id);
         }
       } else if (moveOrder === 'follow') {
-        const followResult = computeFollowMovement(ally, player, allyDef, buildings, trees, allTanks, steering);
-        forwardSpeed = followResult.forwardSpeed;
-        rotationSpeed = followResult.rotationSpeed;
-        leftSpeed = followResult.leftSpeed;
-        rightSpeed = followResult.rightSpeed;
+        command = computeFollowMovement(ally, player, allyDef, buildings, trees, allTanks, steering);
       }
 
       if (engagementTarget && moveOrder !== 'move' && fireOrder === 'fire-at-will') {
-        const combatMove = engagementPosture === 'advance-and-fire'
+        command = engagementPosture === 'advance-and-fire'
           ? computeEngagementMovement(ally, engagementTarget, allyDef, buildings, trees, allTanks, steering)
           : computeFireFromPositionMovement(ally, engagementTarget, allyDef, steering);
-        forwardSpeed = combatMove.forwardSpeed;
-        rotationSpeed = combatMove.rotationSpeed;
-        leftSpeed = combatMove.leftSpeed;
-        rightSpeed = combatMove.rightSpeed;
       } else if (engagementTarget && moveOrder !== 'move' && fireOrder === 'return-fire' && engagementPosture === 'fire-from-position') {
-        const combatMove = computeFireFromPositionMovement(ally, engagementTarget, allyDef, steering);
-        forwardSpeed = combatMove.forwardSpeed;
-        rotationSpeed = combatMove.rotationSpeed;
-        leftSpeed = combatMove.leftSpeed;
-        rightSpeed = combatMove.rightSpeed;
+        command = computeFireFromPositionMovement(ally, engagementTarget, allyDef, steering);
       }
 
-      // Track damage
-      if (ally.trackDestroyed?.left) leftSpeed = 0;
-      if (ally.trackDestroyed?.right) rightSpeed = 0;
-
-      if (ally.trackDestroyed?.left && ally.trackDestroyed?.right) {
-        forwardSpeed = 0;
-        rotationSpeed = 0;
-      } else if (ally.trackDestroyed?.left) {
-        forwardSpeed = 0;
-        rotationSpeed = rightSpeed > 0 ? -0.5 : rightSpeed < 0 ? 0.5 : 0;
-      } else if (ally.trackDestroyed?.right) {
-        forwardSpeed = 0;
-        rotationSpeed = leftSpeed > 0 ? 0.5 : leftSpeed < 0 ? -0.5 : 0;
-      } else {
-        const prevRotSpeed = ((ally.rightTrackSpeed || 0) - (ally.leftTrackSpeed || 0)) / allyDef.trackWidth;
-        const mov = computeTrackMovement(leftSpeed, rightSpeed, newPos, newRot, delta, allyDef.trackWidth, allyDef.turnRateLimit, prevRotSpeed, allyDef.rotationalInertia);
-        newPos = mov.position;
-        newRot = mov.rotation;
-        forwardSpeed = mov.forwardSpeed;
-        rotationSpeed = mov.rotationSpeed;
-      }
-
-      if (ally.trackDestroyed?.left || ally.trackDestroyed?.right) {
-        newRot += rotationSpeed * delta;
-      }
-
+      const { position: newPos, rotation: newRot, forwardSpeed, leftSpeed, rightSpeed } =
+        computeAiMovement(ally, allyDef, command, delta);
       newPos.y = getTerrainHeight(newPos.x, newPos.z);
 
       // Collision with all tanks
@@ -316,13 +273,7 @@ export function AllyAI() {
         spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
       }
 
-      newPos.y = getTerrainHeight(newPos.x, newPos.z);
-
-      const orientation = computeTerrainOrientation(newPos, newRot, allyDef.trackWidth);
-      const bodyRock = computeBodyRock(forwardSpeed, allyDef.maxSpeed, rotationSpeed, state.clock.elapsedTime);
-      const pitch = orientation.pitch + bodyRock.pitchOffset;
-      const roll = orientation.roll + bodyRock.rollOffset;
-      newPos.y = orientation.adjustedY + bodyRock.yOffset;
+      const { ride, pitch, roll } = computeRide(ally, allyDef, newPos, newRot, forwardSpeed, delta);
 
       // Turret aiming at closest enemy
       let newTurretRot = ally.turretRotation;
@@ -353,6 +304,7 @@ export function AllyAI() {
       }
 
       updateAlly(ally.id, {
+        ride,
         position: newPos,
         rotation: newRot,
         pitch,
@@ -385,7 +337,6 @@ export function AllyAI() {
 
         const velocity = dir.clone().multiplyScalar(allyDef.weapons.AP.velocity);
         fireProjectile(pos, velocity, 'AP', allyDef.weapons.AP, allyDef.weapons.AP.damage, ally.id, allyDef.caliber, weaponClassOf(allyDef));
-        updateAlly(ally.id, { lastFireTime: now });
         registerAiShot(accuracyState.current, aimOffsets.current, ally.id, engagementTarget.id);
         audioManager.playShot({
           source: 'ally',

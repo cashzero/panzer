@@ -63,9 +63,7 @@ function fireOneRound(tank: TankData, def: TankDefinition, ammoType: AmmoType): 
   const velocity = dir.clone().multiplyScalar(ammoStats.velocity);
 
   useGameStore.getState().fireProjectile(pos, velocity, ammoType, ammoStats, ammoStats.damage, 'player', def.caliber, weaponClassOf(def));
-  const caliberScale = (def.caliber || 75) / 75;
   const rapidFire = !!def.burstCount || !!def.automaticMagazineSize;
-  useGameStore.getState().triggerCameraShake((rapidFire ? 0.3 : 0.8) * caliberScale);
   audioManager.playShot({
     source: 'player',
     position: toAudioVec3(pos),
@@ -108,7 +106,6 @@ export function fireTank(): void {
     } else {
       store.setPlayerAutomaticState(0, 0);
       store.setLastFireTime(now);
-      store.updatePlayer({ lastFireTime: now });
     }
     return;
   }
@@ -117,11 +114,10 @@ export function fireTank(): void {
     // Burst fire: fire first round, schedule remaining
     fireOneRound(state, playerDef, ammoType);
     store.setPlayerBurst(playerDef.burstCount - 1, now + playerDef.burstInterval);
-    // Don't set lastFireTime yet — set it when burst completes
+    // The reload clock starts when the burst completes.
   } else {
     // Single shot (existing behavior)
     store.setLastFireTime(now);
-    store.updatePlayer({ lastFireTime: now });
     fireOneRound(state, playerDef, ammoType);
   }
 }
@@ -150,6 +146,5 @@ export function updatePlayerBurst(): void {
     // Burst complete — start reload cooldown
     store.setPlayerBurst(0, 0);
     store.setLastFireTime(now);
-    store.updatePlayer({ lastFireTime: now });
   }
 }

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { armorWeathering } from '../../rendering/surfaceWeathering';
 import { getTankModelHelper, type ModelHelperRenderContext } from './helpers';
 import { MergedSlot } from './MergedSlot';
+import { prepareTrack } from './runningGear';
 import type {
   ExtrudeNode,
   ExtrudeShapeDefinition,
@@ -257,10 +258,15 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
       : slot;
   };
 
+  const left = prepareTrack(model.slots.tracksLeft);
+  const right = prepareTrack(model.slots.tracksRight);
   const TracksComponent: TankRenderer['TracksComponent'] = (props) => {
-    const slot = <SlotRenderer slot="tracks" nodes={props.isLeft ? model.slots.tracksLeft : model.slots.tracksRight} trackProps={props} />;
+    const layout = props.merged && props.travelRef ? (props.isLeft ? left : right) : undefined;
+    const nodes = layout?.nodes ?? (props.isLeft ? model.slots.tracksLeft : model.slots.tracksRight);
+    const slot = <SlotRenderer slot="tracks" nodes={nodes} trackProps={props} />;
     return props.merged
-      ? <MergedSlot rebuildKey={[props.isLeft, props.trackMat, props.destroyedColor, props.destroyed]}>{slot}</MergedSlot>
+      ? <MergedSlot rebuildKey={[props.isLeft, props.trackMat, props.destroyedColor, props.destroyed, props.travelRef, layout]}
+          track={layout && { layout, props }}>{slot}</MergedSlot>
       : slot;
   };
 
@@ -280,6 +286,7 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
 
   return {
     HullComponent,
+    trackFootprint: left?.footprint,
     TracksComponent,
     TurretComponent,
     GunComponent,

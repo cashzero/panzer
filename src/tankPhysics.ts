@@ -1,20 +1,18 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from './config';
 import { getTerrainHeight } from './Terrain';
+import type { TankData } from './store';
+import type { TrackCommand } from './aiTactics';
+import type { TankDefinition } from './tanks/types';
+import { advanceRide, advanceSpeed, type GroundPose } from './vehicleMotion';
 
 // --- Terrain Orientation ---
-
-export interface TerrainOrientation {
-  pitch: number;
-  roll: number;
-  adjustedY: number;
-}
 
 export function computeTerrainOrientation(
   position: THREE.Vector3,
   rotation: number,
   trackWidth = 3.2
-): TerrainOrientation {
+): GroundPose {
   const tankLength = 5.0;
 
   const forward = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(0, rotation, 0));
@@ -43,51 +41,12 @@ export function computeTerrainOrientation(
   return { pitch, roll, adjustedY };
 }
 
-// --- Body Rock (suspension bounce / track vibration) ---
-
-export interface BodyRockResult {
-  pitchOffset: number;
-  rollOffset: number;
-  yOffset: number;
-}
-
-export function computeBodyRock(
-  speed: number,
-  maxSpeed: number,
-  rotationSpeed: number,
-  time: number
-): BodyRockResult {
-  const rock = GAME_CONFIG.tank.bodyRock;
-  const speedRatio = Math.abs(speed) / maxSpeed;
-
-  if (speedRatio < 0.01) {
-    return { pitchOffset: 0, rollOffset: 0, yOffset: 0 };
-  }
-
-  const pf = rock.pitchFrequency;
-  const rf = rock.rollFrequency;
-  const yf = rock.yBounceFrequency;
-  const TAU = Math.PI * 2;
-
-  // Multi-frequency oscillation for organic, non-repeating feel
-  const pitchOffset = rock.pitchAmplitude * speedRatio * (
-    0.6 * Math.sin(time * pf * TAU) +
-    0.3 * Math.sin(time * pf * TAU * 1.73) +
-    0.1 * Math.sin(time * pf * TAU * 2.41)
-  );
-
-  const rollOffset = rock.rollAmplitude * speedRatio * (
-    0.7 * Math.sin(time * rf * TAU) +
-    0.3 * Math.sin(time * rf * TAU * 2.13)
-  ) + rotationSpeed * rock.turnRollGain; // centrifugal lean
-
-  const yOffset = rock.yBounceAmplitude * speedRatio * (
-    0.5 * Math.abs(Math.sin(time * yf * TAU)) +
-    0.3 * Math.abs(Math.sin(time * yf * TAU * 1.67)) +
-    0.2 * Math.abs(Math.sin(time * yf * TAU * 2.31))
-  );
-
-  return { pitchOffset, rollOffset, yOffset };
+export function computeRide(tank: TankData, def: TankDefinition, position: THREE.Vector3, rotation: number, speed: number, dt: number) {
+  const gauge = def.trackFootprint?.gauge ?? def.trackWidth;
+  const ground = computeTerrainOrientation(position, rotation, gauge);
+  const ride = advanceRide(tank, ground, position, rotation, speed, def.weight, gauge, dt);
+  position.y = ground.adjustedY + ride.heave.value;
+  return { ride, pitch: ride.pitch.value, roll: ride.roll.value };
 }
 
 // --- Track Movement ---
@@ -112,7 +71,8 @@ export function computeTrackMovement(
 ): TrackMovementResult {
 
   const forwardSpeed = (leftSpeed + rightSpeed) / 2;
-  let targetRotationSpeed = (rightSpeed - leftSpeed) / trackWidth;
+  // +Z forward, with the model's left belt at -X. Positive yaw advances it.
+  let targetRotationSpeed = (leftSpeed - rightSpeed) / trackWidth;
 
   // Clamp to physical turn rate limit
   targetRotationSpeed = Math.max(-turnRateLimit, Math.min(turnRateLimit, targetRotationSpeed));
@@ -129,10 +89,37 @@ export function computeTrackMovement(
   const rotation = currentRotation + rotationSpeed * delta;
   const position = currentPosition.clone();
 
-  const moveDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotation);
-  position.add(moveDir.clone().multiplyScalar(forwardSpeed * delta));
+  // Midpoint heading keeps turns and the distance rolled by either side in sync.
+  const heading = (currentRotation + rotation) / 2;
+  position.x += Math.sin(heading) * forwardSpeed * delta;
+  position.z += Math.cos(heading) * forwardSpeed * delta;
 
   return { forwardSpeed, rotationSpeed, position, rotation };
+}
+
+/** AI drive commands are targets. Feed the applied speeds back into the next step. */
+export function computeAiMovement(tank: TankData, def: TankDefinition, command: TrackCommand, delta: number) {
+  const { trackWidth, turnRateLimit, rotationalInertia } = def;
+  const previousYaw = (tank.leftTrackSpeed - tank.rightTrackSpeed) / trackWidth;
+  const broken = tank.trackDestroyed;
+  if (broken.left || broken.right) {
+    // Disabled AI vehicles can pivot in place on the remaining belt.
+    const direction = broken.left ? -Math.sign(command.rightSpeed) : Math.sign(command.leftSpeed);
+    const yaw = broken.left && broken.right ? 0 : approach(
+      previousYaw, direction * Math.min(0.5, turnRateLimit), rotationalInertia * delta,
+    );
+    return {
+      position: tank.position.clone(), rotation: tank.rotation + yaw * delta, forwardSpeed: 0,
+      leftSpeed: broken.left ? 0 : yaw * trackWidth, rightSpeed: broken.right ? 0 : -yaw * trackWidth,
+    };
+  }
+  const topSpeed = command.forwardSpeed < 0 ? def.maxReverseSpeed : def.maxSpeed;
+  const speed = advanceSpeed(tank.speed, command.forwardSpeed, topSpeed, def.acceleration, def.deceleration, delta);
+  const differential = command.rotationSpeed * trackWidth * 0.5;
+  const motion = computeTrackMovement(speed + differential, speed - differential, tank.position, tank.rotation,
+    delta, trackWidth, turnRateLimit, previousYaw, rotationalInertia);
+  const applied = motion.rotationSpeed * trackWidth * 0.5;
+  return { ...motion, leftSpeed: speed + applied, rightSpeed: speed - applied };
 }
 
 // --- Gravity Drop (used by AI aiming) ---
@@ -317,7 +304,7 @@ export function computeTrackTargets(params: {
       left *= movingSpeedScale;
       right *= movingSpeedScale;
 
-      if (steering > 0) {
+      if (steering < 0) {
         left *= innerTrackFactor;
       } else {
         right *= innerTrackFactor;
@@ -325,8 +312,8 @@ export function computeTrackTargets(params: {
     }
   } else if (steering !== 0) {
     const pivotSpeed = maxSpeed * 0.055;
-    left = -steering * pivotSpeed;
-    right = steering * pivotSpeed;
+    left = steering * pivotSpeed;
+    right = -steering * pivotSpeed;
   }
 
   if (trackDestroyed.left) left = 0;
@@ -413,7 +400,7 @@ export function computeDriveTrackSpeeds(params: DriveParams): TrackTargets {
   const drive = GAME_CONFIG.tank.drive;
   const trackWidth = Math.max(params.trackWidth, 0.01);
   const currentForward = (params.currentLeft + params.currentRight) / 2;
-  const currentYaw = (params.currentRight - params.currentLeft) / trackWidth;
+  const currentYaw = (params.currentLeft - params.currentRight) / trackWidth;
 
   let targetForward = 0;
   let targetYaw = 0;
@@ -433,14 +420,12 @@ export function computeDriveTrackSpeeds(params: DriveParams): TrackTargets {
     targetYaw = steering * turnRateLimit * drive.pivotYawScale;
   }
 
-  const speedingUp = targetForward !== 0
-    && (currentForward === 0 || Math.sign(currentForward) === Math.sign(targetForward))
-    && Math.abs(targetForward) > Math.abs(currentForward);
-  const forward = approach(currentForward, targetForward, (speedingUp ? acceleration : deceleration) * delta);
+  const topSpeed = targetForward < 0 ? maxReverseSpeed : maxSpeed;
+  const forward = advanceSpeed(currentForward, targetForward, topSpeed, acceleration, deceleration, delta);
   const yaw = approach(currentYaw, targetYaw, rotationalInertia * delta);
 
   const halfDifferential = yaw * trackWidth / 2;
-  return { left: forward - halfDifferential, right: forward + halfDifferential };
+  return { left: forward + halfDifferential, right: forward - halfDifferential };
 }
 
 /**
@@ -448,7 +433,7 @@ export function computeDriveTrackSpeeds(params: DriveParams): TrackTargets {
  * turn-rate limit while keeping the ratio between them (a stopped track stays stopped).
  */
 export function limitTrackYawRate(tracks: TrackTargets, trackWidth: number, turnRateLimit: number): TrackTargets {
-  const yaw = (tracks.right - tracks.left) / Math.max(trackWidth, 0.01);
+  const yaw = (tracks.left - tracks.right) / Math.max(trackWidth, 0.01);
   if (Math.abs(yaw) <= turnRateLimit || yaw === 0) return tracks;
   const scale = turnRateLimit / Math.abs(yaw);
   return { left: tracks.left * scale, right: tracks.right * scale };

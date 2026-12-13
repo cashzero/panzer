@@ -25,16 +25,16 @@ export const GAME_CONFIG = {
       damping: 4.0,                       // damping coefficient
       maxSway: 0.06,                      // rad hard clamp
     },
-    bodyRock: {
-      pitchAmplitude: 0.015,   // rad (~0.9°) max pitch oscillation at full speed
-      rollAmplitude: 0.01,     // rad (~0.6°) max roll oscillation at full speed
-      yBounceAmplitude: 0.06,  // meters vertical bounce at full speed
-      pitchFrequency: 2.5,     // Hz — track link rhythm
-      rollFrequency: 1.7,      // Hz — lateral sway (different from pitch for organic feel)
-      yBounceFrequency: 3.2,   // Hz — suspension bounce
-      turnRollGain: 0.03,      // rad per rad/s of rotation speed (centrifugal lean)
+    suspension: {
+      frequency: 1.5,         // Hz at 30 tonnes
+      damping: 0.54,          // fraction of critical damping
+      pitchGain: 0.005,       // radians per m/s² of longitudinal acceleration
+      rollGain: 0.006,        // radians per m/s² of lateral acceleration
+      pitchLimit: 0.046,
+      rollLimit: 0.028,
     },
     drive: {
+      coastScale: 0.38,       // free rolling drag as a fraction of powered deceleration
       // Share of top speed held while turning under power, from standstill to full speed.
       steerSpeedScale: [0.65, 0.8] as [number, number],
       // Share of the turn-rate limit available at full speed, so fast turns stay broad.
@@ -50,7 +50,6 @@ export const GAME_CONFIG = {
     colors: {
       destroyed: '#2a2622', // burnt-out, sooted steel
       trackDark: '#24251f',
-      trackLight: '#55564d',
     },
     trackDamage: {
       trackArmor: 20, // mm

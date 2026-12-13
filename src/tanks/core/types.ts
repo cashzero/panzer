@@ -63,6 +63,8 @@ export interface TankGeometryProps {
 export interface TankTrackProps {
   isLeft: boolean;
   trackMat: THREE.Material;
+  /** Apply signed belt travel in metres to the near battlefield model. */
+  travelRef?: React.RefObject<((distance: number) => void) | null>;
   destroyedColor: string;
   destroyed: boolean;
   /** Draw as merged per-material batches with LOD (battlefield). Loses the named part tree. */
@@ -332,6 +334,7 @@ export interface TankResolvedSpec {
 }
 
 export interface TankRenderer {
+  trackFootprint?: { gauge: number; beltWidth: number; halfContact: number };
   HullComponent: React.FC<TankGeometryProps>;
   TracksComponent: React.FC<TankTrackProps>;
   TurretComponent: React.FC<TankGeometryProps>;

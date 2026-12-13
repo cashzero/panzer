@@ -5,6 +5,7 @@ import { isVisibleUnder, mergeStaticEntries, type MergeEntry } from '../../rende
 import { attachEdgeDistances } from '../../rendering/edgeDistance';
 import { armorWeathering, createCamouflageWeathering } from '../../rendering/surfaceWeathering';
 import type { CamouflageScheme } from './camouflage';
+import { bindWheels, createRunningGear, type TrackAnimation } from './runningGear';
 import { zimmeritShader, type ZimmeritPattern } from '../../rendering/zimmerit';
 
 // Parts smaller than this (bounding-sphere radius, metres) are dropped from the far LOD.
@@ -46,8 +47,7 @@ interface MaterialClass {
 
 function classifyMaterial(material: THREE.Material, camouflage: CamouflageScheme | undefined, bare: boolean, groundWear: boolean): MaterialClass {
   const standard = material as THREE.MeshStandardMaterial;
-  // Textured materials carry per-tank animated state (track scrolling) and
-  // untyped materials have no known colour: keep the original instance.
+  // Preserve texture maps and materials with no known colour.
   if (!standard.isMeshStandardMaterial || standard.map) {
     return { key: material.uuid, material, bakeColor: false, camouflaged: false, zimmerit: false };
   }
@@ -103,7 +103,7 @@ function classifyMaterial(material: THREE.Material, camouflage: CamouflageScheme
 }
 
 interface Bucket extends MaterialClass {
-  near: MergeEntry[];
+  near: (MergeEntry & { bone?: number })[];
   far: MergeEntry[];
   /** Per entry: 1 where Zimmerit coats the part (only for Zimmerit classes). */
   nearCoat: number[];
@@ -123,7 +123,7 @@ function partRadius(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) {
   return (geometry.boundingSphere?.radius ?? 0) * matrix.getMaxScaleOnAxis();
 }
 
-function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | undefined, paintSeed: number, bare: boolean, groundWear: boolean): BuiltSlot {
+function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | undefined, paintSeed: number, bare: boolean, groundWear: boolean, track?: TrackAnimation): BuiltSlot {
   source.updateMatrixWorld(true);
   const toSlot = source.matrixWorld.clone().invert();
   const buckets = new Map<string, Bucket>();
@@ -143,7 +143,8 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
     const color = bucket.bakeColor ? (mesh.material as THREE.MeshStandardMaterial).color.clone() : undefined;
     const meshToSlot = new THREE.Matrix4().multiplyMatrices(toSlot, mesh.matrixWorld);
     const add = (matrix: THREE.Matrix4) => {
-      const entry = { geometry: mesh.geometry, matrix, color };
+      const bone = track?.layout.boneIndex.get(mesh.parent?.userData.partId);
+      const entry = { geometry: mesh.geometry, matrix, color, bone };
       const radius = partRadius(mesh.geometry, matrix);
       const coat = bucket.zimmerit && takesZimmerit(mesh, source, radius) ? 1 : 0;
       bucket.near.push(entry);
@@ -164,6 +165,7 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
   const near = new THREE.Group();
   const far = new THREE.Group();
   far.visible = false;
+  const gear = track && createRunningGear(near, track);
   const geometries: THREE.BufferGeometry[] = [];
   for (const bucket of buckets.values()) {
     for (const [target, entries, coats, castShadow] of [[near, bucket.near, bucket.nearCoat, bucket.castShadow], [far, bucket.far, bucket.farCoat, false]] as const) {
@@ -186,7 +188,9 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
         geometry.setAttribute('camoSeed', new THREE.BufferAttribute(seeds, 1));
       }
       geometries.push(geometry);
-      const mesh = new THREE.Mesh(geometry, bucket.material);
+      const mesh = gear && target === near && bucket.near.some(entry => entry.bone)
+        ? bindWheels(geometry, bucket.near, bucket.material, gear.skeleton)
+        : new THREE.Mesh(geometry, bucket.material);
       mesh.castShadow = castShadow;
       mesh.receiveShadow = bucket.receiveShadow;
       target.add(mesh);
@@ -196,6 +200,7 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
     near,
     far,
     dispose: () => {
+      gear?.dispose();
       near.removeFromParent();
       far.removeFromParent();
       geometries.forEach((geometry) => geometry.dispose());
@@ -208,8 +213,9 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
  * them as one mesh per material class with a small-part-free far LOD.
  * Battlefield only: editors and calibration pages need the named part tree.
  */
-export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, bare = false, groundWear = false }: {
+export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, bare = false, groundWear = false, track }: {
   children: ReactNode;
+  track?: TrackAnimation;
   rebuildKey: DependencyList;
   camouflage?: CamouflageScheme;
   paintSeed?: number;
@@ -229,7 +235,7 @@ export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, ba
     // Children have committed (and run their layout effects) by now. Keeping the
     // source out of the scene also skips its matrix updates every frame.
     source.current.removeFromParent();
-    const slot = buildMergedSlot(source.current, camouflage, paintSeed, bare, groundWear);
+    const slot = buildMergedSlot(source.current, camouflage, paintSeed, bare, groundWear, track);
     slot.near.visible = !useFar.current;
     slot.far.visible = useFar.current;
     holder.current.add(slot.near, slot.far);
