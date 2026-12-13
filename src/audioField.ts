@@ -106,6 +106,11 @@ export interface VehicleTelemetry {
   destroyed: boolean;
 }
 
+/** Match the player's engine register to the same vehicle heard from outside. */
+export function enginePitch(weight: number) {
+  return lerp(1.12, 0.8, clamp((weight - 10) / 50, 0, 1));
+}
+
 export interface EngineBuffers {
   idle: AudioBuffer;
   load: AudioBuffer;
@@ -214,8 +219,8 @@ export class VehicleVoices {
       const turn = clamp(Math.abs(v.turnRate) / 0.5, 0, 1);
       const work = clamp(speed * 0.8 + turn * 0.4, 0, 1);
       // Heavier engines turn slower and sit lower.
-      const heft = lerp(1.12, 0.8, clamp((v.weight - 10) / 50, 0, 1));
-      voice.bus.gain.setTargetAtTime(1, now, 0.3);
+      const heft = enginePitch(v.weight);
+      voice.bus.gain.setTargetAtTime(0.75, now, 0.3);
       voice.idle.gain.gain.setTargetAtTime(lerp(0.34, 0.2, work), now, 0.2);
       voice.load.gain.gain.setTargetAtTime(lerp(0.04, 0.34, work), now, 0.2);
       voice.track.gain.gain.setTargetAtTime(speed * 0.3 + turn * 0.12, now, 0.15);
@@ -324,6 +329,7 @@ export class Ambience {
 
     const body = context.createBufferSource();
     body.buffer = this.noise;
+    body.loop = true;
     body.playbackRate.value = 0.25;
     const bodyFilter = context.createBiquadFilter();
     bodyFilter.type = 'lowpass';
@@ -372,10 +378,98 @@ export class Ambience {
 // ---------------------------------------------------------------------------
 // One-shots
 
+interface NoiseBurst {
+  rate: number;
+  type?: BiquadFilterType;
+  from: number;
+  to: number;
+  q: number;
+  attack: number;
+  peak: number;
+  duration: number;
+}
+
+// Loop through the buffer boundary so a random offset cannot cut the envelope short.
+function noiseBurst(destination: AudioNode, noise: AudioBuffer, at: number, options: NoiseBurst) {
+  const { rate, type = 'bandpass', from, to, q, attack, peak, duration } = options;
+  const context = destination.context;
+  const source = context.createBufferSource();
+  source.buffer = noise;
+  source.loop = true;
+  source.playbackRate.value = rate;
+  const filter = context.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.setValueAtTime(from, at);
+  filter.frequency.exponentialRampToValueAtTime(to, at + duration);
+  filter.Q.value = q;
+  const gain = context.createGain();
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(peak, at + attack);
+  gain.gain.exponentialRampToValueAtTime(peak * 0.1, at + duration * 0.52);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+  source.connect(filter).connect(gain).connect(destination);
+  source.start(at, Math.random() * noise.duration);
+  source.stop(at + duration + 0.01);
+  source.onended = () => {
+    source.disconnect();
+    filter.disconnect();
+    gain.disconnect();
+  };
+  return source;
+}
+
+/** A short bright front, the body of the report and the softer field reflections. */
+export function playReport(destination: AudioNode, noise: AudioBuffer, at: number, size: number, burst: boolean) {
+  const pitch = lerp(1.22, 0.82, size) * (0.96 + Math.random() * 0.08);
+  const body = lerp(480, 210, size) * pitch;
+  noiseBurst(destination, noise, at, {
+    rate: pitch, from: 2800 * pitch, to: 850, q: 0.65,
+    attack: 0.001, peak: 1.55, duration: burst ? 0.038 : 0.065,
+  });
+  noiseBurst(destination, noise, at, {
+    rate: 0.56 * pitch, from: body, to: body * 0.4, q: 0.56,
+    attack: 0.006, peak: 1.8, duration: burst ? 0.14 : 0.36,
+  });
+
+  const context = destination.context;
+  const pulse = context.createOscillator();
+  pulse.frequency.setValueAtTime(118 * pitch, at);
+  pulse.frequency.exponentialRampToValueAtTime(59 * pitch, at + 0.055);
+  pulse.frequency.exponentialRampToValueAtTime(36 * pitch, at + 0.32);
+  const gain = context.createGain();
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(0.29 + size * 0.25, at + 0.009);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + (burst ? 0.18 : 0.48));
+  pulse.connect(gain).connect(destination);
+  pulse.start(at);
+  pulse.stop(at + (burst ? 0.19 : 0.49));
+  pulse.onended = () => { pulse.disconnect(); gain.disconnect(); };
+
+  // A short mechanical return between rapid shots. Longer reports roll
+  // away in two softer, progressively darker reflections.
+  if (burst) {
+    noiseBurst(destination, noise, at + 0.047, {
+      rate: pitch, from: 1650, to: 670, q: 1.8,
+      attack: 0.002, peak: 0.46, duration: 0.08,
+    });
+  } else {
+    noiseBurst(destination, noise, at + 0.09 + Math.random() * 0.03, {
+      rate: 0.42, from: 720, to: 210, q: 0.5,
+      attack: 0.012, peak: 0.34, duration: 0.52,
+    });
+  }
+  return noiseBurst(destination, noise, at + (burst ? 0.07 : 0.19), {
+    rate: 0.25 * pitch, from: body * 0.8, to: 95, q: 0.45,
+    attack: burst ? 0.025 : 0.095, peak: burst ? 0.15 : 0.29, duration: burst ? 0.36 : 1.65,
+  });
+}
+
 export interface FlybyEvent {
   /** Where the shell passed closest to the listener. */
   position: AudioVec3;
   caliber: number;
+  /** Unit vector along the path through the scene. */
+  direction?: AudioVec3;
   /** Closest approach to the listener, metres. */
   missDistance: number;
 }
@@ -388,37 +482,34 @@ export interface FlybyEvent {
 export function playFlyby(context: BaseAudioContext, destination: AudioNode, noise: AudioBuffer, event: FlybyEvent) {
   const now = context.currentTime;
   const size = clamp(event.caliber / 75, 0.35, 1.4);
-  const level = clamp(1.3 / (1 + event.missDistance / 5), 0.04, 0.95) * size;
-  const panner = createSpatialPanner(context, 5, 1);
+  const level = clamp(1.2 / (1 + event.missDistance / 12), 0.2, 1) * size;
+  const panner = createSpatialPanner(context, 6, 0.55);
   placePanner(panner, event.position);
+  if (event.direction && 'positionX' in panner) {
+    // Stretch the pass over the audible rush so its direction is legible.
+    const sweep = (param: AudioParam, centre: number, direction: number) => {
+      param.setValueAtTime(centre - direction * 5, now);
+      param.linearRampToValueAtTime(centre, now + 0.035);
+      param.linearRampToValueAtTime(centre + direction * 22, now + 0.22);
+    };
+    sweep(panner.positionX, event.position.x, event.direction.x);
+    sweep(panner.positionY, event.position.y, event.direction.y);
+    sweep(panner.positionZ, event.position.z, event.direction.z);
+  }
   panner.connect(destination);
-
-  const shot = (rate: number, type: BiquadFilterType, from: number, to: number, q: number, attack: number, peak: number, decay: number) => {
-    const source = context.createBufferSource();
-    source.buffer = noise;
-    source.playbackRate.value = rate;
-    const filter = context.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.setValueAtTime(from, now);
-    filter.frequency.exponentialRampToValueAtTime(to, now + decay);
-    filter.Q.value = q;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(peak, now + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(panner);
-    source.start(now, Math.random() * noise.duration);
-    source.stop(now + decay + 0.05);
-    return [source, filter, gain] as const;
-  };
-  const crack = shot(1.6, 'highpass', 1800, 1400, 0.7, 0.001, level, 0.03);
-  const tear = shot(1, 'bandpass', 2400, 520, 1.1, 0.012, level * 0.55, 0.45);
-  const rush = shot(0.6, 'lowpass', 650, 200, 0.4, 0.03, level * 0.4 * size, 0.6);
-  rush[0].onended = () => {
-    for (const node of [...crack, ...tear, ...rush, panner]) node.disconnect();
-  };
+  noiseBurst(panner, noise, now, {
+    rate: 1.6, type: 'highpass', from: 1800, to: 1400, q: 0.7,
+    attack: 0.001, peak: level * 0.78, duration: 0.03,
+  });
+  noiseBurst(panner, noise, now, {
+    rate: 1, from: 2400, to: 420, q: 1.1,
+    attack: 0.025, peak: level * 0.7, duration: 0.36,
+  });
+  const rush = noiseBurst(panner, noise, now, {
+    rate: 0.6, type: 'lowpass', from: 650, to: 200, q: 0.4,
+    attack: 0.04, peak: level * 0.65, duration: 0.55,
+  });
+  rush.addEventListener('ended', () => panner.disconnect());
 }
 
 export interface ReloadEvent {
@@ -435,29 +526,16 @@ export function playReload(context: BaseAudioContext, destination: AudioNode, no
   const now = context.currentTime;
   const size = clamp(event.caliber / 75, 0.5, 1.3);
   const pitch = 1 / Math.sqrt(size);
-  const panner = createSpatialPanner(context, 3, 1.2);
+  const panner = createSpatialPanner(context, 5, 1.1);
   placePanner(panner, event.position);
   panner.connect(destination);
   const nodes: AudioNode[] = [panner];
 
-  const clank = (at: number, level: number, centre: number) => {
-    const source = context.createBufferSource();
-    source.buffer = noise;
-    const filter = context.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = centre * pitch;
-    filter.Q.value = 2.5;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(level, at + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.09);
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(panner);
-    source.start(at, Math.random() * noise.duration);
-    source.stop(at + 0.12);
-    nodes.push(source, filter, gain);
-  };
+  const clank = (at: number, level: number, centre: number) =>
+    noiseBurst(panner, noise, at, {
+      rate: 1, from: centre * pitch, to: centre * pitch * 0.78, q: 2.5,
+      attack: 0.002, peak: level, duration: 0.09,
+    });
   const ring = (at: number, frequency: number, level: number, decay: number) => {
     const oscillator = context.createOscillator();
     oscillator.frequency.value = frequency * pitch;
@@ -470,16 +548,15 @@ export function playReload(context: BaseAudioContext, destination: AudioNode, no
     oscillator.start(at);
     oscillator.stop(at + decay + 0.02);
     nodes.push(oscillator, gain);
-    return oscillator;
   };
 
   // Round rammed home, then the block rises and locks.
-  clank(now, 0.35 * size, 900);
-  ring(now, 140, 0.25 * size, 0.12);
-  clank(now + 0.16, 0.5 * size, 2400);
+  clank(now, 0.48 * size, 900);
+  ring(now, 140, 0.32 * size, 0.12);
+  clank(now + 0.16, 0.64 * size, 2400);
   ring(now + 0.16, 640, 0.07, 0.35);
   ring(now + 0.16, 1720, 0.035, 0.25);
-  const last = ring(now + 0.42, 3100, 0.02, 0.06);
-  clank(now + 0.42, 0.18, 4200);
-  last.onended = () => { for (const node of nodes) node.disconnect(); };
+  ring(now + 0.42, 3100, 0.02, 0.06);
+  const last = clank(now + 0.42, 0.24, 4200);
+  last.addEventListener('ended', () => { for (const node of nodes) node.disconnect(); });
 }

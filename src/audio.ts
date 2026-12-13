@@ -7,9 +7,11 @@ import {
   createTraverseMotorBuffer,
   createTraverseRatchetBuffer,
   distance,
+  enginePitch,
   placePanner,
   playFlyby,
   playReload,
+  playReport,
   propagationDelay,
   type EngineBuffers,
   type FlybyEvent,
@@ -45,6 +47,7 @@ export interface EngineTelemetry {
   gear: number;
   speed: number;
   maxSpeed: number;
+  weight?: number;
   leftTrackSpeed: number;
   rightTrackSpeed: number;
   destroyed: boolean;
@@ -120,24 +123,6 @@ interface EngineGraph {
   whine: LoopLayerNodes;
 }
 
-interface EngineSmoothingState {
-  outputGain: number;
-  viewLowpass: number;
-  viewHighpass: number;
-  idleGain: number;
-  loadGain: number;
-  trackGain: number;
-  whineGain: number;
-  idleRate: number;
-  loadRate: number;
-  trackRate: number;
-  whineRate: number;
-  idleFilter: number;
-  loadFilter: number;
-  trackFilter: number;
-  whineFilter: number;
-}
-
 interface TransientBus {
   input: GainNode;
   output: GainNode;
@@ -157,19 +142,8 @@ function lerp(start: number, end: number, amount: number): number {
   return start + (end - start) * amount;
 }
 
-function smooth(current: number, target: number, amount: number): number {
-  return current + (target - current) * amount;
-}
-
 function saturate(value: number): number {
   return Math.tanh(value * 1.35);
-}
-
-function distanceBetween(a: AudioVec3, b: AudioVec3): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  const dz = a.z - b.z;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 function phaseFor(index: number): number {
@@ -213,38 +187,37 @@ function createLoopBuffer(
   return buffer;
 }
 
-function createIdleLoopBuffer(context: AudioContext): AudioBuffer {
-  return createLoopBuffer(context, 2.0, (time, duration) => {
-    const rumble =
-      0.74 * Math.sin(TAU * (48 / duration) * time) +
-      0.32 * Math.sin(TAU * (96 / duration) * time + phaseFor(2)) +
-      0.16 * Math.sin(TAU * (144 / duration) * time + phaseFor(5));
-    const combustion = pulseEnvelope((time * 12) % 1, 0.065, 11);
-    const chuff = loopNoise(time, duration, [[23, 0.34], [31, 0.24], [47, 0.16], [61, 0.1]], 11) * combustion;
-    const flutter = 0.95 + 0.05 * Math.sin(TAU * (2 / duration) * time + phaseFor(7));
-    return saturate((rumble * 0.58 + chuff * 0.5) * flutter) * 0.86;
-  });
-}
-
-function createLoadLoopBuffer(context: AudioContext): AudioBuffer {
-  return createLoopBuffer(context, 2.0, (time, duration) => {
-    const body =
-      0.68 * Math.sin(TAU * (68 / duration) * time) +
-      0.3 * Math.sin(TAU * (102 / duration) * time + phaseFor(13)) +
-      0.18 * Math.sin(TAU * (136 / duration) * time + phaseFor(17));
-    const ignition = pulseEnvelope((time * 18) % 1, 0.045, 16);
-    const grind = loopNoise(time, duration, [[71, 0.36], [89, 0.28], [121, 0.18], [149, 0.12]], 19);
-    return saturate(body * 0.72 + grind * ignition * 0.88) * 0.82;
+// Slightly uneven pulses and filtered exhaust noise give small speakers
+// something to reproduce above the low, steady motor harmonics.
+function createMotorLoopBuffer(context: AudioContext, loaded: boolean): AudioBuffer {
+  const beat = loaded ? 21 : 13;
+  const smoothing = 1 - Math.exp(-TAU * (loaded ? 620 : 330) / context.sampleRate);
+  let exhaust = 0;
+  return createLoopBuffer(context, 2, (t) => {
+    const cycle = beat * t + 0.025 * Math.sin(TAU * 2.5 * t) + 0.012 * Math.sin(TAU * 4 * t);
+    const phase = TAU * cycle;
+    const pulse = pulseEnvelope(cycle % 1, 0.045, 7);
+    const body = 0.45 * Math.sin(2 * phase) + 0.22 * Math.sin(4 * phase + 1.4)
+      + 0.12 * Math.sin(6 * phase + 0.8) + 0.08 * Math.sin(9 * phase);
+    exhaust += smoothing * (Math.random() * 2 - 1 - exhaust);
+    const chug = Math.sin(8 * phase) + 0.6 * Math.sin(13 * phase);
+    const texture = pulse * (0.42 * chug + 1.6 * exhaust);
+    return saturate(body + texture * (loaded ? 1.2 : 0.85)) * 0.76;
   });
 }
 
 function createTrackLoopBuffer(context: AudioContext): AudioBuffer {
-  return createLoopBuffer(context, 2.0, (time, duration) => {
-    const hitA = pulseEnvelope((time * 9) % 1, 0.018, 24);
-    const hitB = pulseEnvelope(((time + 0.032) * 9) % 1, 0.014, 22);
-    const grit = loopNoise(time, duration, [[133, 0.54], [177, 0.32], [223, 0.18], [307, 0.1]], 23);
-    const knock = loopNoise(time, duration, [[29, 0.26], [47, 0.19], [83, 0.1]], 31);
-    return saturate(grit * (hitA * 1.1 + hitB * 0.85) + knock * 0.32) * 0.84;
+  // Individual links seat, then rattle against their neighbours. Vary the
+  // force of each strike without changing the cadence as the loop wraps.
+  const accents = Array.from({ length: 24 }, () => 0.6 + Math.random() * 0.4);
+  return createLoopBuffer(context, 2, (t) => {
+    const link = t * 12;
+    const strike = pulseEnvelope(link % 1, 0.018, 10) * accents[Math.floor(link)];
+    const rattle = pulseEnvelope((link + 0.68) % 1, 0.012, 17);
+    const steel = 0.64 * Math.sin(TAU * 410 * t) + 0.37 * Math.sin(TAU * 1037 * t)
+      + 0.24 * Math.sin(TAU * 1823 * t);
+    const grit = Math.random() * 2 - 1;
+    return saturate((steel + 0.85 * grit) * strike + (0.35 * steel + grit) * rattle + grit * 0.065);
   });
 }
 
@@ -262,6 +235,11 @@ function createWhineLoopBuffer(context: AudioContext): AudioBuffer {
 
 function createNoiseBuffer(context: AudioContext, duration: number): AudioBuffer {
   return createLoopBuffer(context, duration, () => (Math.random() * 2 - 1) * 0.9);
+}
+
+// A different slice per layer avoids identical transients on repeated hits.
+function startNoise(source: AudioBufferSourceNode, at: number) {
+  source.start(at, Math.random() * source.buffer.duration);
 }
 
 function setSpatialPosition(node: PannerNode, position: AudioVec3): void {
@@ -344,29 +322,13 @@ class LayeredTankAudioBackend implements AudioBackend {
   private lastEngineTelemetry: EngineTelemetry | null = null;
   /** Everything ends here: a limiter keeps a salvo of close guns from clipping. */
   private master: GainNode | null = null;
+  private effects: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private engineBuffers: EngineBuffers | null = null;
   private vehicleVoices: VehicleVoices | null = null;
   private ambience: Ambience | null = null;
   private turret: TurretLayers | null = null;
   private battleActive = false;
-  private state: EngineSmoothingState = {
-    outputGain: 0,
-    viewLowpass: 1400,
-    viewHighpass: 30,
-    idleGain: 0,
-    loadGain: 0,
-    trackGain: 0,
-    whineGain: 0,
-    idleRate: 0.9,
-    loadRate: 0.9,
-    trackRate: 0.95,
-    whineRate: 0.9,
-    idleFilter: 180,
-    loadFilter: 360,
-    trackFilter: 1100,
-    whineFilter: 720,
-  };
 
   attachContext(context: AudioContext): void {
     if (this.context === context && this.graph) return;
@@ -375,17 +337,21 @@ class LayeredTankAudioBackend implements AudioBackend {
     this.context = context;
     this.transientNoiseBuffer = createNoiseBuffer(context, 2.0);
     this.limiter = context.createDynamicsCompressor();
-    this.limiter.threshold.value = -4;
+    this.limiter.threshold.value = -6;
     this.limiter.knee.value = 2;
     this.limiter.ratio.value = 16;
-    this.limiter.attack.value = 0.002;
+    this.limiter.attack.value = 0.001;
     this.limiter.release.value = 0.22;
-    this.limiter.connect(context.destination);
+    // Leave headroom for short overlapping transients during compressor attack.
+    const output = context.createGain();
+    output.gain.value = 0.85;
+    this.limiter.connect(output).connect(context.destination);
     this.master = context.createGain();
     this.master.connect(this.limiter);
+    this.setBattleActive(this.battleActive);
     this.engineBuffers = {
-      idle: createIdleLoopBuffer(context),
-      load: createLoadLoopBuffer(context),
+      idle: createMotorLoopBuffer(context, false),
+      load: createMotorLoopBuffer(context, true),
       track: createTrackLoopBuffer(context),
     };
     this.graph = this.createGraph(context);
@@ -412,6 +378,8 @@ class LayeredTankAudioBackend implements AudioBackend {
       }
       this.turret.panner.disconnect();
     }
+    this.effects?.disconnect();
+    this.effects = null;
     this.master?.disconnect();
     this.limiter?.disconnect();
     this.vehicleVoices = null;
@@ -471,8 +439,8 @@ class LayeredTankAudioBackend implements AudioBackend {
       : telemetry.viewMode === 'map'
         ? 0.05
         : telemetry.viewMode === 'gunner'
-          ? 0.34
-          : 0.72;
+          ? 0.22
+          : 0.4;
     const targetViewLowpass = telemetry.viewMode === 'map'
       ? 420
       : telemetry.viewMode === 'gunner'
@@ -481,34 +449,33 @@ class LayeredTankAudioBackend implements AudioBackend {
     const targetViewHighpass = telemetry.viewMode === 'map' ? 55 : 28;
     const targetIdleGain = telemetry.destroyed ? 0 : lerp(0.3, 0.16, rpmRatio);
     const targetLoadGain = telemetry.destroyed ? 0 : lerp(0.03, 0.26, loadRatio);
-    const targetTrackGain = telemetry.destroyed ? 0 : (trackRatio * 0.18 + turnRatio * 0.11) * (telemetry.viewMode === 'gunner' ? 0.7 : 1);
+    const targetTrackGain = telemetry.destroyed ? 0 : (Math.sqrt(trackRatio) * 0.24 + turnRatio * 0.12) * (telemetry.viewMode === 'gunner' ? 0.7 : 1);
     const targetWhineGain = telemetry.destroyed ? 0 : clamp((rpmRatio - 0.14) / 0.86, 0, 1) * (0.04 + speedRatio * 0.12);
-    const targetIdleRate = lerp(0.88, 1.04, rpmRatio);
-    const targetLoadRate = lerp(0.78, 1.3, rpmRatio);
-    const targetTrackRate = lerp(0.82, 1.45, clamp(trackRatio + turnRatio * 0.18, 0, 1));
+    const pitch = enginePitch(telemetry.weight ?? 30);
+    const targetIdleRate = pitch * lerp(0.9, 1.24, rpmRatio);
+    const targetLoadRate = pitch * lerp(0.78, 1.5, rpmRatio);
+    const targetTrackRate = lerp(0.48, 1.6, clamp(trackRatio + turnRatio * 0.18, 0, 1));
     const targetWhineRate = lerp(0.84, 1.62, clamp(rpmRatio * 0.82 + Math.max(telemetry.gear, 0) * 0.05, 0, 1));
     const targetIdleFilter = lerp(160, 260, rpmRatio);
     const targetLoadFilter = lerp(340, 780, loadRatio);
     const targetTrackFilter = lerp(900, 1800, clamp(trackRatio + turnRatio * 0.3, 0, 1));
     const targetWhineFilter = lerp(680, 1800, clamp(rpmRatio * 0.85 + speedRatio * 0.15, 0, 1));
 
-    this.state.outputGain = smooth(this.state.outputGain, targetOutputGain, telemetry.destroyed ? 0.22 : 0.08);
-    this.state.viewLowpass = smooth(this.state.viewLowpass, targetViewLowpass, 0.12);
-    this.state.viewHighpass = smooth(this.state.viewHighpass, targetViewHighpass, 0.18);
-    this.state.idleGain = smooth(this.state.idleGain, targetIdleGain, 0.12);
-    this.state.loadGain = smooth(this.state.loadGain, targetLoadGain, 0.12);
-    this.state.trackGain = smooth(this.state.trackGain, targetTrackGain, 0.14);
-    this.state.whineGain = smooth(this.state.whineGain, targetWhineGain, 0.14);
-    this.state.idleRate = smooth(this.state.idleRate, targetIdleRate, 0.1);
-    this.state.loadRate = smooth(this.state.loadRate, targetLoadRate, 0.1);
-    this.state.trackRate = smooth(this.state.trackRate, targetTrackRate, 0.16);
-    this.state.whineRate = smooth(this.state.whineRate, targetWhineRate, 0.12);
-    this.state.idleFilter = smooth(this.state.idleFilter, targetIdleFilter, 0.12);
-    this.state.loadFilter = smooth(this.state.loadFilter, targetLoadFilter, 0.14);
-    this.state.trackFilter = smooth(this.state.trackFilter, targetTrackFilter, 0.18);
-    this.state.whineFilter = smooth(this.state.whineFilter, targetWhineFilter, 0.15);
-
-    this.applyState(this.graph, this.state);
+    // Audio-clock ramps keep gear changes smooth even when frames are slow.
+    const graph = this.graph;
+    const now = graph.outputGain.context.currentTime;
+    graph.outputGain.gain.setTargetAtTime(targetOutputGain, now, telemetry.destroyed ? 0.06 : 0.16);
+    graph.viewLowpass.frequency.setTargetAtTime(targetViewLowpass, now, 0.12);
+    graph.viewHighpass.frequency.setTargetAtTime(targetViewHighpass, now, 0.08);
+    const update = (layer: LoopLayerNodes, gain: number, rate: number, cutoff: number, inertia: number) => {
+      layer.gain.gain.setTargetAtTime(gain, now, 0.1);
+      layer.source.playbackRate.setTargetAtTime(rate, now, inertia);
+      layer.filter.frequency.setTargetAtTime(cutoff, now, 0.1);
+    };
+    update(graph.idle, targetIdleGain, targetIdleRate, targetIdleFilter, 0.16);
+    update(graph.load, targetLoadGain, targetLoadRate, targetLoadFilter, 0.14);
+    update(graph.track, targetTrackGain, targetTrackRate, targetTrackFilter, 0.08);
+    update(graph.whine, targetWhineGain, targetWhineRate, targetWhineFilter, 0.12);
     this.updateTurret(telemetry);
   }
 
@@ -552,11 +519,20 @@ class LayeredTankAudioBackend implements AudioBackend {
 
   setBattleActive(active: boolean): void {
     this.battleActive = active;
+    if (active && this.context && this.master && !this.effects) {
+      this.effects = this.context.createGain();
+      this.effects.connect(this.master);
+    }
     if (!active) {
+      // Fade out this battle's pending sounds. A new battle gets a fresh
+      // bus, so even sounds still travelling cannot come back on restart.
+      if (this.effects) {
+        this.effects.gain.setTargetAtTime(0, this.effects.context.currentTime, 0.012);
+        this.effects = null;
+      }
       this.vehicleVoices?.update([], null, false);
       this.ambience?.update(false, false);
       if (this.lastEngineTelemetry) this.syncPlayerEngine(this.lastEngineTelemetry);
-      if (this.graph && this.context) this.graph.outputGain.gain.setTargetAtTime(0, this.context.currentTime, 0.2);
     }
   }
 
@@ -567,13 +543,13 @@ class LayeredTankAudioBackend implements AudioBackend {
   }
 
   playFlyby(event: FlybyEvent): void {
-    if (!this.context || !this.master || !this.transientNoiseBuffer || !this.battleActive) return;
-    playFlyby(this.context, this.master, this.transientNoiseBuffer, event);
+    if (!this.context || !this.effects || !this.transientNoiseBuffer) return;
+    playFlyby(this.context, this.effects, this.transientNoiseBuffer, event);
   }
 
   playReload(event: ReloadEvent): void {
-    if (!this.context || !this.master || !this.transientNoiseBuffer || !this.battleActive) return;
-    playReload(this.context, this.master, this.transientNoiseBuffer, event);
+    if (!this.context || !this.effects || !this.transientNoiseBuffer) return;
+    playReload(this.context, this.effects, this.transientNoiseBuffer, event);
   }
 
   /** Time for a sound to cross from its source to the listener. */
@@ -583,151 +559,30 @@ class LayeredTankAudioBackend implements AudioBackend {
   }
 
   playShot(event: ShotEvent): void {
-    if (!this.context) return;
-
-    const context = this.context;
-    // Heard when the sound arrives: a gun 700 m off two seconds after its flash.
-    const now = context.currentTime + this.delayFor(event.position);
-    const shotScale = clamp(event.caliber / 75, 0.4, 1.95);
-    const cannonScale = clamp((event.caliber - 37) / 51, 0, 1);
-    const burstFactor = event.burst ? 0.68 : 1;
-    const transient = this.createTransientBus(context, event.position, {
-      highpass: event.burst ? 42 : 28,
-      lowpass: event.burst ? 2100 : 1350,
+    if (!this.context || !this.effects || !this.transientNoiseBuffer) return;
+    const at = this.context.currentTime + this.delayFor(event.position);
+    const size = clamp((event.caliber - 30) / 75, 0, 1);
+    const inside = this.lastListenerPose?.viewMode === 'gunner';
+    const transient = this.createTransientBus(this.context, this.effects, event.position, {
+      highpass: event.burst ? 55 : 30,
+      lowpass: inside ? 1450 : lerp(5800, 3900, size),
       refDistance: event.source === 'player' ? 12 : 20,
       maxDistance: 360,
       rolloffFactor: event.source === 'player' ? 0.9 : 1.08,
     });
 
-    transient.output.gain.setValueAtTime(0.0001, now);
-    transient.output.gain.exponentialRampToValueAtTime((0.72 + cannonScale * 0.36) * shotScale * burstFactor, now + 0.01);
-    transient.output.gain.exponentialRampToValueAtTime((event.burst ? 0.18 : 0.34) * shotScale * burstFactor, now + (event.burst ? 0.16 : 0.4));
-    transient.output.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.4 : 1.7));
-
-    const blast = this.createNoiseSource(context, 0.28, lerp(1.08, 0.66, cannonScale));
-    const blastFilter = context.createBiquadFilter();
-    blastFilter.type = 'bandpass';
-    blastFilter.frequency.setValueAtTime(lerp(440, 180, cannonScale), now);
-    blastFilter.Q.value = lerp(1, 0.62, cannonScale);
-    blast.connect(blastFilter);
-    blastFilter.connect(transient.input);
-    blast.start(now);
-    blast.stop(now + (event.burst ? 0.12 : 0.24));
-
-    const boom = this.createNoiseSource(context, 2.1, lerp(0.4, 0.17, cannonScale));
-    const boomFilter = context.createBiquadFilter();
-    boomFilter.type = 'lowpass';
-    boomFilter.frequency.setValueAtTime(lerp(220, 110, cannonScale), now);
-    boomFilter.frequency.exponentialRampToValueAtTime(lerp(110, 46, cannonScale), now + (event.burst ? 0.28 : 1.35));
-    boomFilter.Q.value = 0.55;
-    const boomGain = context.createGain();
-    boomGain.gain.setValueAtTime(0.0001, now);
-    boomGain.gain.exponentialRampToValueAtTime((0.24 + cannonScale * 0.42) * shotScale * burstFactor, now + 0.028);
-    boomGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.42 : 1.5));
-    boom.connect(boomFilter);
-    boomFilter.connect(boomGain);
-    boomGain.connect(transient.input);
-    boom.start(now);
-    boom.stop(now + (event.burst ? 0.46 : 1.6));
-
-    const tail = this.createNoiseSource(context, event.burst ? 0.45 : 1.45, 0.36 + cannonScale * 0.04);
-    const tailFilter = context.createBiquadFilter();
-    tailFilter.type = 'bandpass';
-    tailFilter.frequency.setValueAtTime(lerp(520, 300, cannonScale), now + 0.04);
-    tailFilter.Q.value = 0.48;
-    const tailGain = context.createGain();
-    tailGain.gain.setValueAtTime(0.0001, now + 0.02);
-    tailGain.gain.exponentialRampToValueAtTime(event.burst ? 0.05 : 0.16 + cannonScale * 0.14, now + 0.16);
-    tailGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.42 : 1.55));
-    tail.connect(tailFilter);
-    tailFilter.connect(tailGain);
-    tailGain.connect(transient.input);
-    tail.start(now + 0.02);
-    tail.stop(now + (event.burst ? 0.46 : 1.65));
-
-    const subBoom = context.createOscillator();
-    subBoom.type = 'sine';
-    subBoom.frequency.setValueAtTime(lerp(72, 38, cannonScale), now);
-    subBoom.frequency.exponentialRampToValueAtTime(lerp(32, 16, cannonScale), now + (event.burst ? 0.24 : 0.8));
-    const subBoomGain = context.createGain();
-    subBoomGain.gain.setValueAtTime(0.0001, now);
-    subBoomGain.gain.exponentialRampToValueAtTime((0.07 + cannonScale * 0.18) * shotScale * burstFactor, now + 0.025);
-    subBoomGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.34 : 0.95));
-    subBoom.connect(subBoomGain);
-    subBoomGain.connect(transient.input);
-    subBoom.start(now);
-    subBoom.stop(now + (event.burst ? 0.38 : 1));
-
-    const echoTail = this.createNoiseSource(context, event.burst ? 0.55 : 1.8, 0.28 + cannonScale * 0.03);
-    const echoFilter = context.createBiquadFilter();
-    echoFilter.type = 'bandpass';
-    echoFilter.frequency.setValueAtTime(lerp(360, 220, cannonScale), now + 0.12);
-    echoFilter.Q.value = 0.35;
-    const echoGain = context.createGain();
-    echoGain.gain.setValueAtTime(0.0001, now + 0.1);
-    echoGain.gain.exponentialRampToValueAtTime(event.burst ? 0.035 : 0.095 + cannonScale * 0.08, now + 0.3);
-    echoGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.52 : 1.95));
-    echoTail.connect(echoFilter);
-    echoFilter.connect(echoGain);
-    echoGain.connect(transient.input);
-    echoTail.start(now + 0.08);
-    echoTail.stop(now + (event.burst ? 0.58 : 2.05));
-
-    const crack = context.createOscillator();
-    crack.type = event.burst ? 'triangle' : 'sawtooth';
-    crack.frequency.setValueAtTime(lerp(360, 150, cannonScale), now);
-    crack.frequency.exponentialRampToValueAtTime(lerp(150, 58, cannonScale), now + (event.burst ? 0.04 : 0.08));
-    const crackGain = context.createGain();
-    crackGain.gain.setValueAtTime(0.0001, now);
-    crackGain.gain.exponentialRampToValueAtTime((event.burst ? 0.035 : 0.055) * (1 - cannonScale * 0.45), now + 0.003);
-    crackGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.035 : 0.07));
-    crack.connect(crackGain);
-    crackGain.connect(transient.input);
-    crack.start(now);
-    crack.stop(now + (event.burst ? 0.04 : 0.07));
-
-    const pressure = context.createOscillator();
-    pressure.type = 'triangle';
-    pressure.frequency.setValueAtTime(lerp(82, 40, cannonScale), now);
-    pressure.frequency.exponentialRampToValueAtTime(lerp(34, 19, cannonScale), now + (event.burst ? 0.16 : 0.42));
-    const pressureGain = context.createGain();
-    pressureGain.gain.setValueAtTime(0.0001, now);
-    pressureGain.gain.exponentialRampToValueAtTime((0.08 + cannonScale * 0.16) * burstFactor, now + 0.016);
-    pressureGain.gain.exponentialRampToValueAtTime(0.0001, now + (event.burst ? 0.22 : 0.46));
-    pressure.connect(pressureGain);
-    pressureGain.connect(transient.input);
-    pressure.start(now);
-    pressure.stop(now + (event.burst ? 0.18 : 0.34));
-
-    echoTail.onended = () => {
-      blast.disconnect();
-      blastFilter.disconnect();
-      boom.disconnect();
-      boomFilter.disconnect();
-      boomGain.disconnect();
-      tail.disconnect();
-      tailFilter.disconnect();
-      tailGain.disconnect();
-      subBoom.disconnect();
-      subBoomGain.disconnect();
-      echoTail.disconnect();
-      echoFilter.disconnect();
-      echoGain.disconnect();
-      crack.disconnect();
-      crackGain.disconnect();
-      pressure.disconnect();
-      pressureGain.disconnect();
-      this.disposeTransientBus(transient);
-    };
+    transient.output.gain.value = lerp(1.1, 1.85, size) * (event.burst ? 0.85 : 1);
+    const tail = playReport(transient.input, this.transientNoiseBuffer, at, size, event.burst);
+    tail.addEventListener('ended', () => this.disposeTransientBus(transient));
   }
 
   playImpact(event: ImpactEvent): void {
-    if (!this.context) return;
+    if (!this.context || !this.effects) return;
 
     const context = this.context;
     // Heard when the sound arrives: a gun 700 m off two seconds after its flash.
     const now = context.currentTime + this.delayFor(event.position);
-    const impactScale = clamp(event.caliber / 75, 0.4, 1.6);
+    const impactScale = Math.sqrt(clamp(event.caliber / 75, 0.4, 1.6));
     const isArmor = event.material === 'armor';
     const isPlayerHit = event.target === 'player';
     const isRicochet = event.result === 'ricochet';
@@ -735,14 +590,15 @@ class LayeredTankAudioBackend implements AudioBackend {
     const isNonPen = event.result === 'non-penetration';
     const isPenetration = event.result === 'penetration';
     const isBlast = event.result === 'blast';
-    const transient = this.createTransientBus(context, event.position, {
-      highpass: isArmor ? 180 : 90,
+    const transient = this.createTransientBus(context, this.effects, event.position, {
+      highpass: isArmor && !isBlast ? 95 : 52,
       lowpass: isArmor ? 3600 : 1800,
       refDistance: 9,
       maxDistance: 260,
       rolloffFactor: 1.2,
     });
 
+    const prominence = isPlayerHit ? 3.2 : 2.3;
     const baseGain =
       event.result === 'ricochet' ? 0.3 :
       event.result === 'penetration' ? 0.42 :
@@ -752,8 +608,8 @@ class LayeredTankAudioBackend implements AudioBackend {
     const impactTail = isBlast ? 0.95 : isRicochet ? 0.62 : isPenetration ? 0.68 : isGround ? 0.5 : 0.42;
     const sustainGain = isBlast ? 0.18 : isPenetration ? 0.12 : isGround ? 0.08 : isRicochet ? 0.07 : 0.09;
     transient.output.gain.setValueAtTime(0.0001, now);
-    transient.output.gain.exponentialRampToValueAtTime(baseGain * impactScale, now + 0.006);
-    transient.output.gain.exponentialRampToValueAtTime(sustainGain * impactScale, now + (isBlast ? 0.16 : isRicochet ? 0.2 : 0.12));
+    transient.output.gain.linearRampToValueAtTime(baseGain * impactScale * prominence, now + 0.002);
+    transient.output.gain.exponentialRampToValueAtTime(sustainGain * impactScale * prominence, now + (isBlast ? 0.16 : isRicochet ? 0.2 : 0.12));
     transient.output.gain.exponentialRampToValueAtTime(0.0001, now + impactTail);
 
     let interiorBus: GainNode | null = null;
@@ -776,16 +632,17 @@ class LayeredTankAudioBackend implements AudioBackend {
 
       interiorHighpass.connect(interiorLowpass);
       interiorLowpass.connect(interiorBus);
-      interiorBus.connect(context.destination);
+      interiorBus.connect(this.effects);
 
       interiorBus.gain.setValueAtTime(0.0001, now);
       interiorBus.gain.exponentialRampToValueAtTime((isBlast ? 0.28 : isPenetration ? 0.22 : isArmor ? 0.24 : 0.16) * impactScale, now + 0.01);
       interiorBus.gain.exponentialRampToValueAtTime(0.0001, now + (isBlast ? 0.62 : isPenetration ? 0.42 : isRicochet ? 0.34 : 0.28));
     }
 
+    const hitDuration = isBlast ? 0.35 : isRicochet ? 0.28 : isPenetration ? 0.26 : isGround ? 0.24 : 0.2;
     const hit = this.createNoiseSource(
       context,
-      isBlast ? 0.35 : isRicochet ? 0.28 : isPenetration ? 0.26 : isGround ? 0.24 : 0.2,
+      hitDuration,
       isGround ? 0.88 : isRicochet ? 1.45 : isPenetration ? 1.08 : isBlast ? 0.92 : 1.15,
     );
     const hitFilter = context.createBiquadFilter();
@@ -793,17 +650,22 @@ class LayeredTankAudioBackend implements AudioBackend {
     hitFilter.frequency.setValueAtTime(isRicochet ? 2600 : isPenetration ? 1320 : isBlast ? 640 : isGround ? 260 : 920, now);
     hitFilter.Q.value = isRicochet ? 1.2 : isGround ? 0.72 : isBlast ? 0.62 : 0.88;
     hit.connect(hitFilter);
-    hitFilter.connect(transient.input);
+    // Let the metal resonance and low thud carry beyond the initial noise.
+    const hitGain = context.createGain();
+    hitGain.gain.setValueAtTime(1, now + 0.015);
+    hitGain.gain.exponentialRampToValueAtTime(0.28, now + hitDuration * 0.55);
+    hitGain.gain.exponentialRampToValueAtTime(0.0001, now + hitDuration);
+    hitFilter.connect(hitGain).connect(transient.input);
     if (interiorHighpass) {
       interiorHitGain = context.createGain();
       interiorHitGain.gain.setValueAtTime(0.0001, now);
       interiorHitGain.gain.exponentialRampToValueAtTime(isBlast ? 0.18 : isPenetration ? 0.15 : isRicochet ? 0.12 : isArmor ? 0.16 : 0.08, now + 0.008);
       interiorHitGain.gain.exponentialRampToValueAtTime(0.0001, now + (isBlast ? 0.38 : isPenetration ? 0.28 : isRicochet ? 0.22 : 0.16));
-      hitFilter.connect(interiorHitGain);
+      hitGain.connect(interiorHitGain);
       interiorHitGain.connect(interiorHighpass);
     }
-    hit.start(now);
-    hit.stop(now + (isBlast ? 0.35 : isRicochet ? 0.28 : isPenetration ? 0.26 : isGround ? 0.24 : 0.2));
+    startNoise(hit, now);
+    hit.stop(now + hitDuration);
 
     let ring: OscillatorNode | null = null;
     let ringGain: GainNode | null = null;
@@ -812,7 +674,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       ring = context.createOscillator();
       ring.type = isRicochet ? 'sine' : isNonPen ? 'triangle' : 'sine';
       ring.frequency.setValueAtTime(isRicochet ? 620 : isNonPen ? 380 : isPenetration ? 280 : isBlast ? 240 : 420, now);
-      ring.frequency.exponentialRampToValueAtTime(isRicochet ? 240 : isNonPen ? 160 : isPenetration ? 120 : isBlast ? 110 : 180, now + (isRicochet ? 0.28 : isNonPen ? 0.26 : isPenetration ? 0.22 : isBlast ? 0.18 : 0.12));
+      ring.frequency.exponentialRampToValueAtTime(isRicochet ? 480 : isNonPen ? 355 : isPenetration ? 245 : 210, now + 0.16);
       ringGain = context.createGain();
       ringGain.gain.setValueAtTime(0.0001, now);
       ringGain.gain.exponentialRampToValueAtTime(isRicochet ? 0.14 * impactScale : isNonPen ? 0.1 * impactScale : isPenetration ? 0.07 * impactScale : isBlast ? 0.05 * impactScale : 0.07, now + 0.005);
@@ -853,7 +715,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       ricochetScrape.connect(ricochetScrapeFilter);
       ricochetScrapeFilter.connect(ricochetScrapeGain);
       ricochetScrapeGain.connect(transient.input);
-      ricochetScrape.start(now + 0.004);
+      startNoise(ricochetScrape, now + 0.004);
       ricochetScrape.stop(now + 0.5);
 
       ricochetZing = context.createOscillator();
@@ -912,7 +774,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       groundBody.connect(groundBodyFilter);
       groundBodyFilter.connect(groundBodyGain);
       groundBodyGain.connect(transient.input);
-      groundBody.start(now);
+      startNoise(groundBody, now);
       groundBody.stop(now + 0.5);
 
       groundSpray = this.createNoiseSource(context, 0.34, 1.05);
@@ -928,7 +790,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       groundSpray.connect(groundSprayFilter);
       groundSprayFilter.connect(groundSprayGain);
       groundSprayGain.connect(transient.input);
-      groundSpray.start(now + 0.01);
+      startNoise(groundSpray, now + 0.01);
       groundSpray.stop(now + 0.26);
     }
 
@@ -964,7 +826,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       armorShudder.connect(armorShudderFilter);
       armorShudderFilter.connect(armorShudderGain);
       armorShudderGain.connect(transient.input);
-      armorShudder.start(now + 0.01);
+      startNoise(armorShudder, now + 0.01);
       armorShudder.stop(now + 0.3);
     }
 
@@ -988,7 +850,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       penetrationTear.connect(penetrationTearFilter);
       penetrationTearFilter.connect(penetrationTearGain);
       penetrationTearGain.connect(transient.input);
-      penetrationTear.start(now + 0.01);
+      startNoise(penetrationTear, now + 0.01);
       penetrationTear.stop(now + 0.52);
 
       penetrationThump = context.createOscillator();
@@ -1037,7 +899,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       blastBoom.connect(blastBoomFilter);
       blastBoomFilter.connect(blastBoomGain);
       blastBoomGain.connect(transient.input);
-      blastBoom.start(now);
+      startNoise(blastBoom, now);
       blastBoom.stop(now + 0.8);
 
       blastFire = this.createNoiseSource(context, 0.74, 0.72);
@@ -1053,7 +915,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       blastFire.connect(blastFireFilter);
       blastFireFilter.connect(blastFireGain);
       blastFireGain.connect(transient.input);
-      blastFire.start(now + 0.02);
+      startNoise(blastFire, now + 0.02);
       blastFire.stop(now + 0.7);
 
       blastDebris = this.createNoiseSource(context, 0.48, 1.28);
@@ -1069,7 +931,7 @@ class LayeredTankAudioBackend implements AudioBackend {
       blastDebris.connect(blastDebrisFilter);
       blastDebrisFilter.connect(blastDebrisGain);
       blastDebrisGain.connect(transient.input);
-      blastDebris.start(now + 0.01);
+      startNoise(blastDebris, now + 0.01);
       blastDebris.stop(now + 0.36);
     }
 
@@ -1090,9 +952,12 @@ class LayeredTankAudioBackend implements AudioBackend {
       hullThump.stop(now + (event.result === 'blast' ? 0.32 : 0.24));
     }
 
-    globalThis.setTimeout(() => {
+    // Follow the audio clock, including travel time and any suspension.
+    const last = blastBoom ?? ricochetArmorRing ?? penetrationTear ?? groundBody ?? ring ?? hit;
+    last.onended = () => {
       hit.disconnect();
       hitFilter.disconnect();
+      hitGain.disconnect();
       ring?.disconnect();
       ringGain?.disconnect();
       ricochetScrape?.disconnect();
@@ -1137,21 +1002,22 @@ class LayeredTankAudioBackend implements AudioBackend {
       interiorLowpass?.disconnect();
       interiorBus?.disconnect();
       this.disposeTransientBus(transient);
-    }, Math.ceil((impactTail + 0.18) * 1000));
+    };
   }
 
   playExplosion(event: ExplosionEvent): void {
-    if (!this.context) return;
+    if (!this.context || !this.effects) return;
 
     const context = this.context;
     // Heard when the sound arrives: a gun 700 m off two seconds after its flash.
     const now = context.currentTime + this.delayFor(event.position);
-    const scale = clamp(event.scale, 0.5, 2.2);
+    // Apply size once per output path, even when several layers feed it.
+    const scale = Math.sqrt(clamp(event.scale, 0.5, 2.2));
     const isPlayerExplosion = event.source === 'player';
-    const listenerDistance = this.lastListenerPose ? distanceBetween(this.lastListenerPose.position, event.position) : 999;
+    const listenerDistance = this.lastListenerPose ? distance(this.lastListenerPose.position, event.position) : 999;
     const proximity = this.lastListenerPose ? clamp(1 - (listenerDistance - 18) / 52, 0, 1) : 0;
     const closeBlast = proximity * proximity;
-    const transient = this.createTransientBus(context, event.position, {
+    const transient = this.createTransientBus(context, this.effects, event.position, {
       highpass: 24,
       lowpass: 980,
       refDistance: isPlayerExplosion ? 18 : lerp(16, 24, closeBlast),
@@ -1172,12 +1038,12 @@ class LayeredTankAudioBackend implements AudioBackend {
     boomFilter.Q.value = 0.45;
     const boomGain = context.createGain();
     boomGain.gain.setValueAtTime(0.0001, now);
-    boomGain.gain.exponentialRampToValueAtTime((0.66 + closeBlast * 0.72) * scale, now + 0.03);
+    boomGain.gain.exponentialRampToValueAtTime(0.66 + closeBlast * 0.72, now + 0.03);
     boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.1);
     boom.connect(boomFilter);
     boomFilter.connect(boomGain);
     boomGain.connect(transient.input);
-    boom.start(now);
+    startNoise(boom, now);
     boom.stop(now + 2.2);
 
     const fireball = this.createNoiseSource(context, 1.4, 0.64);
@@ -1188,12 +1054,12 @@ class LayeredTankAudioBackend implements AudioBackend {
     fireballFilter.Q.value = 0.55;
     const fireballGain = context.createGain();
     fireballGain.gain.setValueAtTime(0.0001, now + 0.02);
-    fireballGain.gain.exponentialRampToValueAtTime((0.24 + closeBlast * 0.1) * scale, now + 0.12);
+    fireballGain.gain.exponentialRampToValueAtTime(0.24 + closeBlast * 0.1, now + 0.12);
     fireballGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
     fireball.connect(fireballFilter);
     fireballFilter.connect(fireballGain);
     fireballGain.connect(transient.input);
-    fireball.start(now + 0.02);
+    startNoise(fireball, now + 0.02);
     fireball.stop(now + 1.7);
 
     const debris = this.createNoiseSource(context, 1.8, 1.25);
@@ -1204,12 +1070,12 @@ class LayeredTankAudioBackend implements AudioBackend {
     debrisFilter.Q.value = 0.9;
     const debrisGain = context.createGain();
     debrisGain.gain.setValueAtTime(0.0001, now + 0.01);
-    debrisGain.gain.exponentialRampToValueAtTime((0.1 + closeBlast * 0.09) * scale, now + 0.05);
+    debrisGain.gain.exponentialRampToValueAtTime(0.1 + closeBlast * 0.09, now + 0.05);
     debrisGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
     debris.connect(debrisFilter);
     debrisFilter.connect(debrisGain);
     debrisGain.connect(transient.input);
-    debris.start(now + 0.01);
+    startNoise(debris, now + 0.01);
     debris.stop(now + 1.25);
 
     const thump = context.createOscillator();
@@ -1218,7 +1084,7 @@ class LayeredTankAudioBackend implements AudioBackend {
     thump.frequency.exponentialRampToValueAtTime(23, now + 0.75);
     const thumpGain = context.createGain();
     thumpGain.gain.setValueAtTime(0.0001, now);
-    thumpGain.gain.exponentialRampToValueAtTime((0.32 + closeBlast * 0.34) * scale, now + 0.012);
+    thumpGain.gain.exponentialRampToValueAtTime(0.32 + closeBlast * 0.34, now + 0.012);
     thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
     thump.connect(thumpGain);
     thumpGain.connect(transient.input);
@@ -1231,7 +1097,7 @@ class LayeredTankAudioBackend implements AudioBackend {
     shockwave.frequency.exponentialRampToValueAtTime(16, now + 1.2);
     const shockwaveGain = context.createGain();
     shockwaveGain.gain.setValueAtTime(0.0001, now + 0.02);
-    shockwaveGain.gain.exponentialRampToValueAtTime((0.16 + closeBlast * 0.26) * scale, now + 0.06);
+    shockwaveGain.gain.exponentialRampToValueAtTime(0.16 + closeBlast * 0.26, now + 0.06);
     shockwaveGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
     shockwave.connect(shockwaveGain);
     shockwaveGain.connect(transient.input);
@@ -1245,12 +1111,12 @@ class LayeredTankAudioBackend implements AudioBackend {
     echoFilter.Q.value = 0.32;
     const echoGain = context.createGain();
     echoGain.gain.setValueAtTime(0.0001, now + 0.18);
-    echoGain.gain.exponentialRampToValueAtTime((0.12 + closeBlast * 0.05) * scale, now + 0.46);
+    echoGain.gain.exponentialRampToValueAtTime(0.12 + closeBlast * 0.05, now + 0.46);
     echoGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.7);
     echo.connect(echoFilter);
     echoFilter.connect(echoGain);
     echoGain.connect(transient.input);
-    echo.start(now + 0.16);
+    startNoise(echo, now + 0.16);
     echo.stop(now + 2.75);
 
     let interiorBus: GainNode | null = null;
@@ -1284,7 +1150,7 @@ class LayeredTankAudioBackend implements AudioBackend {
 
       interiorHighpass.connect(interiorLowpass);
       interiorLowpass.connect(interiorBus);
-      interiorBus.connect(context.destination);
+      interiorBus.connect(this.effects);
 
       interiorBus.gain.setValueAtTime(0.0001, now);
       interiorBus.gain.exponentialRampToValueAtTime((0.38 + closeBlast * 0.36) * scale, now + 0.025);
@@ -1292,14 +1158,14 @@ class LayeredTankAudioBackend implements AudioBackend {
 
       interiorRumbleGain = context.createGain();
       interiorRumbleGain.gain.setValueAtTime(0.0001, now);
-      interiorRumbleGain.gain.exponentialRampToValueAtTime((0.22 + closeBlast * 0.24) * scale, now + 0.035);
+      interiorRumbleGain.gain.exponentialRampToValueAtTime(0.22 + closeBlast * 0.24, now + 0.035);
       interiorRumbleGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
       thumpGain.connect(interiorRumbleGain);
       interiorRumbleGain.connect(interiorHighpass);
 
       interiorMetalGain = context.createGain();
       interiorMetalGain.gain.setValueAtTime(0.0001, now + 0.02);
-      interiorMetalGain.gain.exponentialRampToValueAtTime(0.1 * scale, now + 0.09);
+      interiorMetalGain.gain.exponentialRampToValueAtTime(0.1, now + 0.09);
       interiorMetalGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
       debrisGain.connect(interiorMetalGain);
       interiorMetalGain.connect(interiorHighpass);
@@ -1320,7 +1186,7 @@ class LayeredTankAudioBackend implements AudioBackend {
 
         proximityHighpass.connect(proximityLowpass);
         proximityLowpass.connect(proximityBus);
-        proximityBus.connect(context.destination);
+        proximityBus.connect(this.effects);
 
         proximityBus.gain.setValueAtTime(0.0001, now);
         proximityBus.gain.exponentialRampToValueAtTime((0.26 + closeBlast * 0.92) * scale, now + 0.024);
@@ -1328,14 +1194,14 @@ class LayeredTankAudioBackend implements AudioBackend {
 
         proximityRumbleGain = context.createGain();
         proximityRumbleGain.gain.setValueAtTime(0.0001, now);
-        proximityRumbleGain.gain.exponentialRampToValueAtTime((0.18 + closeBlast * 0.52) * scale, now + 0.028);
+        proximityRumbleGain.gain.exponentialRampToValueAtTime(0.18 + closeBlast * 0.52, now + 0.028);
         proximityRumbleGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
         thumpGain.connect(proximityRumbleGain);
         proximityRumbleGain.connect(proximityHighpass);
 
         proximityShockGain = context.createGain();
         proximityShockGain.gain.setValueAtTime(0.0001, now + 0.015);
-        proximityShockGain.gain.exponentialRampToValueAtTime((0.16 + closeBlast * 0.46) * scale, now + 0.055);
+        proximityShockGain.gain.exponentialRampToValueAtTime(0.16 + closeBlast * 0.46, now + 0.055);
         proximityShockGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
         shockwaveGain.connect(proximityShockGain);
         proximityShockGain.connect(proximityHighpass);
@@ -1346,7 +1212,7 @@ class LayeredTankAudioBackend implements AudioBackend {
         hullHit.frequency.exponentialRampToValueAtTime(34, now + 0.42);
         hullHitGain = context.createGain();
         hullHitGain.gain.setValueAtTime(0.0001, now);
-        hullHitGain.gain.exponentialRampToValueAtTime((0.12 + closeBlast * 0.32) * scale, now + 0.014);
+        hullHitGain.gain.exponentialRampToValueAtTime(0.12 + closeBlast * 0.32, now + 0.014);
         hullHitGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
         hullHit.connect(hullHitGain);
         hullHitGain.connect(proximityHighpass);
@@ -1361,12 +1227,12 @@ class LayeredTankAudioBackend implements AudioBackend {
         pressureNoiseFilter.Q.value = 0.3;
         pressureNoiseGain = context.createGain();
         pressureNoiseGain.gain.setValueAtTime(0.0001, now + 0.01);
-        pressureNoiseGain.gain.exponentialRampToValueAtTime((0.12 + closeBlast * 0.28) * scale, now + 0.08);
+        pressureNoiseGain.gain.exponentialRampToValueAtTime(0.12 + closeBlast * 0.28, now + 0.08);
         pressureNoiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
         pressureNoise.connect(pressureNoiseFilter);
         pressureNoiseFilter.connect(pressureNoiseGain);
         pressureNoiseGain.connect(proximityHighpass);
-        pressureNoise.start(now + 0.01);
+        startNoise(pressureNoise, now + 0.01);
         pressureNoise.stop(now + 0.9);
       }
     }
@@ -1420,12 +1286,12 @@ class LayeredTankAudioBackend implements AudioBackend {
 
     const viewLowpass = context.createBiquadFilter();
     viewLowpass.type = 'lowpass';
-    viewLowpass.frequency.value = this.state.viewLowpass;
+    viewLowpass.frequency.value = 1400;
     viewLowpass.Q.value = 0.2;
 
     const viewHighpass = context.createBiquadFilter();
     viewHighpass.type = 'highpass';
-    viewHighpass.frequency.value = this.state.viewHighpass;
+    viewHighpass.frequency.value = 30;
     viewHighpass.Q.value = 0.3;
 
     const panner = context.createPanner();
@@ -1448,7 +1314,7 @@ class LayeredTankAudioBackend implements AudioBackend {
     compressor.connect(outputGain);
     outputGain.connect(this.master ?? context.destination);
 
-    const buffers = this.engineBuffers ?? { idle: createIdleLoopBuffer(context), load: createLoadLoopBuffer(context), track: createTrackLoopBuffer(context) };
+    const buffers = this.engineBuffers ?? { idle: createMotorLoopBuffer(context, false), load: createMotorLoopBuffer(context, true), track: createTrackLoopBuffer(context) };
     const idle = this.createLoopLayer(context, buffers.idle, 'lowpass', 0.4, engineBus);
     const load = this.createLoopLayer(context, buffers.load, 'lowpass', 0.55, engineBus);
     const track = this.createLoopLayer(context, buffers.track, 'bandpass', 0.8, engineBus);
@@ -1467,7 +1333,6 @@ class LayeredTankAudioBackend implements AudioBackend {
       whine,
     };
 
-    this.applyState(graph, this.state);
     return graph;
   }
 
@@ -1497,27 +1362,6 @@ class LayeredTankAudioBackend implements AudioBackend {
     return { source, filter, gain };
   }
 
-  private applyState(graph: EngineGraph, state: EngineSmoothingState): void {
-    graph.outputGain.gain.value = state.outputGain;
-    graph.viewLowpass.frequency.value = state.viewLowpass;
-    graph.viewHighpass.frequency.value = state.viewHighpass;
-
-    graph.idle.gain.gain.value = state.idleGain;
-    graph.load.gain.gain.value = state.loadGain;
-    graph.track.gain.gain.value = state.trackGain;
-    graph.whine.gain.gain.value = state.whineGain;
-
-    graph.idle.source.playbackRate.value = state.idleRate;
-    graph.load.source.playbackRate.value = state.loadRate;
-    graph.track.source.playbackRate.value = state.trackRate;
-    graph.whine.source.playbackRate.value = state.whineRate;
-
-    graph.idle.filter.frequency.value = state.idleFilter;
-    graph.load.filter.frequency.value = state.loadFilter;
-    graph.track.filter.frequency.value = state.trackFilter;
-    graph.whine.filter.frequency.value = state.whineFilter;
-  }
-
   private createNoiseSource(context: AudioContext, duration: number, playbackRate: number): AudioBufferSourceNode {
     const source = context.createBufferSource();
     source.buffer = this.transientNoiseBuffer ?? createNoiseBuffer(context, Math.max(duration, 1));
@@ -1528,6 +1372,7 @@ class LayeredTankAudioBackend implements AudioBackend {
 
   private createTransientBus(
     context: AudioContext,
+    destination: AudioNode,
     position: AudioVec3,
     config: {
       highpass: number;
@@ -1572,7 +1417,7 @@ class LayeredTankAudioBackend implements AudioBackend {
     panner.connect(highpass);
     highpass.connect(lowpass);
     lowpass.connect(output);
-    output.connect(this.master ?? context.destination);
+    output.connect(destination);
 
     return { input, output, panner, highpass, lowpass };
   }

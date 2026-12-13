@@ -61,7 +61,12 @@ function listenForFlyby(p: { id: string; firedBy: string; caliber: number }, fro
   if (miss > FLYBY_RANGE) return;
   heardFlyby.add(p.id);
   if (heardFlyby.size > 512) heardFlyby.clear();
-  audioManager.playFlyby({ position: toAudioVec3(closest), caliber: p.caliber, missDistance: miss });
+  audioManager.playFlyby({
+    position: toAudioVec3(closest),
+    direction: toAudioVec3(segment.normalize()),
+    caliber: p.caliber,
+    missDistance: miss,
+  });
 }
 
 export function ProjectileManager() {

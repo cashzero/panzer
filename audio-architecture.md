@@ -5,9 +5,11 @@
 - `src/audio.ts` is the single entry point for runtime audio.
 - The manager owns Web Audio unlock/lifecycle and now boots a layered player-engine backend built from looped buffers.
 - Gameplay code only emits events and telemetry; it does not build sounds directly anymore.
-- Shot, impact, and explosion events now use generated transient layers with 3D panning as a placeholder backend.
+- Engines blend two motor loops, track clatter and transmission whine. Vehicle weight sets the pitch range. Web Audio ramps change pitch, filters and gain independently of frame rate.
+- Shots layer a sharp onset, a low pulse and field reflections. Rapid fire uses a shorter mechanical return. The gunner view rolls off high frequencies.
 - `src/audioField.ts` holds the battlefield sound field used by the backend: propagation (speed-of-sound delay, air-absorption low-pass), AI engine voices, shell fly-bys, turret traverse machinery, the reload clank and the ambience bed.
-- All sound goes through one master bus and limiter. Engines, ambience and machinery follow `setBattleActive`, set by the battle scene on mount and unmount.
+- All sound, including close blasts and interior hits, passes through the master compressor with output headroom. Each battle gets a separate effects bus that fades out on exit.
+- Delayed impacts release their nodes on the last source's `ended` event so travel time and suspended playback cannot truncate a sound.
 
 ## Runtime pieces
 
@@ -23,7 +25,7 @@
 
 - `src/App.tsx` mounts the audio manager once for the app lifecycle.
 - `src/GameScene.tsx` (`AudioSync`) feeds listener pose, player engine and turret telemetry, other tanks' engines, the reload completing, and battle on/off.
-- `src/ProjectileManager.tsx` reports shells passing close to the listener.
+- `src/ProjectileManager.tsx` sends the closest point and direction of each near pass for a moving 3D sound.
 - `src/firing.ts`, `src/EnemyAI.tsx`, and `src/AllyAI.tsx` emit gunfire events.
 - `src/store.ts` emits impact and destruction events.
 

@@ -119,6 +119,7 @@ function AudioSync() {
       gear: state.playerTank.destroyed ? 0 : state.playerTank.gear,
       speed: state.playerTank.destroyed ? 0 : state.playerTank.speed,
       maxSpeed: playerDef.maxSpeed,
+      weight: playerDef.weight,
       leftTrackSpeed: state.playerTank.destroyed ? 0 : state.playerTank.leftTrackSpeed,
       rightTrackSpeed: state.playerTank.destroyed ? 0 : state.playerTank.rightTrackSpeed,
       destroyed: state.playerTank.destroyed,
