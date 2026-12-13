@@ -31,11 +31,18 @@ function disposeAO(pass: N8AOPass) {
   }
 }
 
-export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
+interface PostProcessingProps {
+  active: boolean;
+  mapMode: boolean;
+  ambientOcclusion: boolean;
+  finishing: boolean;
+}
+
+export function BattlefieldPostProcessing({ active, mapMode, ambientOcclusion, finishing }: PostProcessingProps) {
   const { gl, scene, camera, size } = useThree();
   const pipeline = useRef<EffectComposer | null>(null);
   const shockwaves = useRef<ShaderPass | null>(null);
-  const battlePasses = useRef<{ ao: N8AOPass; bloom: UnrealBloomPass; plain: RenderPass; grade: ShaderPass } | null>(null);
+  const battlePasses = useRef<{ ao: N8AOPass; bloom: UnrealBloomPass; plain: RenderPass; grade: ShaderPass; antialias: SMAAPass } | null>(null);
   const reducedMotion = useRef(window.matchMedia('(prefers-reduced-motion: reduce)'));
   const grainFrame = useRef(0);
   const bufferSize = useRef(new Vector2());
@@ -76,17 +83,7 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
     composer.setSize(size.width, size.height);
     pipeline.current = composer;
     shockwaves.current = shock;
-    battlePasses.current = { ao, bloom, plain, grade };
-    // Submit links together before the first draw asks for uniform locations.
-    // The scene renders into linear HDR. Compiling against the screen would
-    // create a second, tone-mapped program for every world material.
-    const previous = gl.getRenderTarget();
-    try {
-      gl.setRenderTarget(composer.readBuffer);
-      gl.compile(scene, camera);
-    } finally {
-      gl.setRenderTarget(previous);
-    }
+    battlePasses.current = { ao, bloom, plain, grade, antialias };
     return () => {
       pipeline.current = null;
       shockwaves.current = null;
@@ -102,6 +99,18 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
     };
     // Resize separately without reallocating passes or recompiling AO shaders.
   }, [gl, scene, camera]);
+
+  // Link the landscape during planning, then just the new programs after
+  // the models have merged. Both draws use the same linear HDR target.
+  useLayoutEffect(() => {
+    const previous = gl.getRenderTarget();
+    try {
+      gl.setRenderTarget(pipeline.current!.readBuffer);
+      gl.compile(scene, camera);
+    } finally {
+      gl.setRenderTarget(previous);
+    }
+  }, [gl, scene, camera, active]);
 
   useEffect(() => {
     pipeline.current?.setPixelRatio(gl.getPixelRatio());
@@ -153,9 +162,10 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
   useFrame((_, delta) => {
     const passes = battlePasses.current;
     if (pipeline.current && passes) {
-      passes.ao.enabled = !mapMode;
-      passes.bloom.enabled = !mapMode;
-      passes.plain.enabled = mapMode;
+      passes.ao.enabled = ambientOcclusion && !mapMode;
+      passes.plain.enabled = !passes.ao.enabled;
+      passes.bloom.enabled = finishing && !mapMode;
+      passes.antialias.enabled = finishing;
       gl.getDrawingBufferSize(bufferSize.current);
       const grade = passes.grade.uniforms;
       grade.texel.value.set(1 / bufferSize.current.x, 1 / bufferSize.current.y);

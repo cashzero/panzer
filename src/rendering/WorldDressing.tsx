@@ -201,8 +201,6 @@ export function WorldDressing() {
   const buildings = useGameStore((s) => s.buildings);
   const farmlands = useGameStore((s) => s.farmlands);
   const worldSeed = useGameStore((s) => s.worldSeed);
-  // A new battle stands every hedge up again (resetHedgeDamage).
-  const battleId = useGameStore((s) => s.battleId);
 
   const dressing = useMemo(() => {
     const rng = mulberry32(worldSeed ^ 0x2545f491);
@@ -270,13 +268,16 @@ export function WorldDressing() {
     }
     const wires = new THREE.BufferGeometry();
     wires.setAttribute('position', new THREE.Float32BufferAttribute(wirePoints, 3));
-    // Gaps already made stay open when the dressing is rebuilt mid-battle.
-    takeHedgeBreaks();
-    for (const run of getActiveHedges()) {
-      run.broken.forEach((broken, i) => { if (broken) flattenStation(leafGeometry, cards.runStart, run, i); });
+    // The canvas is keyed per deployment. Its planning phase always starts
+    // intact, even when the previous battle left gaps in these same hedges.
+    if (useGameStore.getState().gameScreen === 'playing') {
+      takeHedgeBreaks();
+      for (const run of getActiveHedges()) {
+        run.broken.forEach((broken, i) => { if (broken) flattenStation(leafGeometry, cards.runStart, run, i); });
+      }
     }
     return { leafGeometry, poleMatrices, wires, runStart: cards.runStart };
-  }, [roadNetwork, buildings, farmlands, worldSeed, battleId]);
+  }, [roadNetwork, buildings, farmlands, worldSeed]);
 
   const poles = useMemo(() => {
     const mesh = new THREE.InstancedMesh(poleGeometry, poleMaterial, Math.max(1, dressing.poleMatrices.length));

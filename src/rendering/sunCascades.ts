@@ -198,7 +198,22 @@ float sunCascadeSample( sampler2DShadow shadowMap, vec2 shadowMapSize, float sha
     console.warn('sunCascades: lights_fragment_begin has changed; sun shadows are off.');
     return;
   }
-  chunks.lights_fragment_begin = chunk.replace(dense(stock), cascaded);
+  // The flash pool has no shadow samplers, so its indices need not be
+  // compile-time constants. Keep one lighting evaluation in the shader and
+  // skip idle lights. Retain Three's unrolled loop for shadowed point lights.
+  const pointLoop = /#pragma unroll_loop_start\s+for \( int i = 0; i < NUM_POINT_LIGHTS; i \+\+ \) \{[\s\S]*?#pragma unroll_loop_end/;
+  chunks.lights_fragment_begin = chunk.replace(dense(stock), cascaded).replace(pointLoop, /* glsl */ `
+    #if NUM_POINT_LIGHT_SHADOWS == 0
+      for (int i = 0; i < NUM_POINT_LIGHTS; ++i) {
+        pointLight = pointLights[i];
+        if (pointLight.color == vec3(0.0)) continue;
+        getPointLightInfo(pointLight, geometryPosition, directLight);
+        RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+      }
+    #else
+      $&
+    #endif
+  `);
 }
 
 /** The cascade lights, nearest first. Add each `light` and `target` to the scene. */

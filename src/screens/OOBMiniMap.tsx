@@ -4,6 +4,7 @@ import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { Terrain } from '../Terrain';
 import { PlanningGroundMaterial } from '../rendering/GroundMaterial';
+import { idleFrame } from '../rendering/idleFrame';
 import { MAP_COLOURS, MAP_SYMBOL, symbolScale } from '../rendering/mapSymbols';
 import { isPointNearAnyBuilding } from '../buildings';
 import { GAME_CONFIG } from '../config';
@@ -141,7 +142,8 @@ function MapGrid({ size }: { size: number }) {
 /*  Camera controller for the OOB mini map                            */
 /* ------------------------------------------------------------------ */
 
-function OOBMapCamera() {
+function OOBMapCamera({ onReady }: { onReady: () => void }) {
+  useEffect(() => idleFrame(onReady), [onReady]);
   const { camera, size, invalidate } = useThree();
   const panOffset = useRef(new THREE.Vector2(0, 0));
   const zoom = useRef(1);
@@ -297,7 +299,7 @@ function ClickPlane() {
 /*  Main mini map component                                           */
 /* ------------------------------------------------------------------ */
 
-export function OOBMiniMap() {
+export function OOBMiniMap({ onReady }: { onReady: () => void }) {
   const oobEnemies = useGameStore((s) => s.oobEnemies);
   const oobAllies = useGameStore((s) => s.oobAllies);
   const playerPos = useGameStore((s) => s.oobPlayerPosition);
@@ -314,7 +316,7 @@ export function OOBMiniMap() {
         {/* Flat, even light: a map should read, not model the ground. */}
         <hemisphereLight args={['#fbf6e6', '#8a8a70', 1.6]} />
         <directionalLight position={[100, 300, 50]} intensity={0.9} />
-        <OOBMapCamera />
+        <OOBMapCamera onReady={onReady} />
         <Terrain groundCover="none">
           <PlanningGroundMaterial />
         </Terrain>

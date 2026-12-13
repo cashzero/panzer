@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export interface MergeEntry {
   geometry: THREE.BufferGeometry;
@@ -19,63 +18,78 @@ const _normalMatrix = new THREE.Matrix3();
  * three.js otherwise handles per object by swapping the front face.
  */
 export function mergeStaticEntries(entries: MergeEntry[], withColor: boolean): THREE.BufferGeometry | null {
-  const prepared: THREE.BufferGeometry[] = [];
+  // Size the final buffers once. A model can contain thousands of parts,
+  // and each used to allocate a geometry only to copy it into this one.
+  let vertices = 0, elements = 0;
+  for (const { geometry } of entries) {
+    const count = geometry.attributes.position?.count;
+    if (!count) continue;
+    vertices += count;
+    const length = geometry.index?.count ?? count;
+    elements += length - length % 3;
+  }
+  if (!vertices) return null;
+  const position = new Float32Array(vertices * 3);
+  const normal = new Float32Array(vertices * 3);
+  const uv = new Float32Array(vertices * 2);
+  const colors = withColor ? new Float32Array(vertices * 3) : null;
+  const indices = vertices > 65535 ? new Uint32Array(elements) : new Uint16Array(elements);
+  const v = new THREE.Vector3();
+  let base = 0, offset = 0;
   for (const { geometry, matrix, color, vertexColors } of entries) {
     const source = geometry.attributes.position;
     if (!source || source.count === 0) continue;
-    const out = new THREE.BufferGeometry();
     const count = source.count;
-    const position = new Float32Array(count * 3);
-    const normal = new Float32Array(count * 3);
-    const uv = new Float32Array(count * 2);
     const sourceNormal = geometry.attributes.normal;
     const sourceUv = geometry.attributes.uv;
-    const v = new THREE.Vector3();
+    const tint = vertexColors && geometry.attributes.color;
     _normalMatrix.getNormalMatrix(matrix);
     for (let i = 0; i < count; i++) {
-      v.fromBufferAttribute(source, i).applyMatrix4(matrix);
-      position[i * 3] = v.x; position[i * 3 + 1] = v.y; position[i * 3 + 2] = v.z;
+      const j = base + i;
+      v.fromBufferAttribute(source, i).applyMatrix4(matrix).toArray(position, j * 3);
       if (sourceNormal) {
-        v.fromBufferAttribute(sourceNormal, i).applyMatrix3(_normalMatrix).normalize();
-        normal[i * 3] = v.x; normal[i * 3 + 1] = v.y; normal[i * 3 + 2] = v.z;
+        v.fromBufferAttribute(sourceNormal, i).applyMatrix3(_normalMatrix).normalize().toArray(normal, j * 3);
       }
-      if (sourceUv) { uv[i * 2] = sourceUv.getX(i); uv[i * 2 + 1] = sourceUv.getY(i); }
-    }
-    out.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    out.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-    out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    if (withColor) {
-      const colors = new Float32Array(count * 3);
-      const c = color ?? new THREE.Color(1, 1, 1);
-      const tint = vertexColors && geometry.attributes.color;
-      for (let i = 0; i < count; i++) {
-        colors[i * 3] = c.r * (tint ? tint.getX(i) : 1);
-        colors[i * 3 + 1] = c.g * (tint ? tint.getY(i) : 1);
-        colors[i * 3 + 2] = c.b * (tint ? tint.getZ(i) : 1);
+      if (sourceUv) { uv[j * 2] = sourceUv.getX(i); uv[j * 2 + 1] = sourceUv.getY(i); }
+      if (colors) {
+        colors[j * 3] = (color?.r ?? 1) * (tint ? tint.getX(i) : 1);
+        colors[j * 3 + 1] = (color?.g ?? 1) * (tint ? tint.getY(i) : 1);
+        colors[j * 3 + 2] = (color?.b ?? 1) * (tint ? tint.getZ(i) : 1);
       }
-      out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
 
     const flip = matrix.determinant() < 0;
     const index = geometry.index;
-    const triangles = index ? index.count : count;
-    const indices = new Uint32Array(triangles - (triangles % 3));
-    for (let i = 0; i < indices.length; i += 3) {
+    const length = index?.count ?? count;
+    const start = offset;
+    const shift = sourceNormal ? base : 0;
+    for (let i = 0; i + 2 < length; i += 3) {
       const a = index ? index.getX(i) : i;
       const b = index ? index.getX(i + 1) : i + 1;
       const c = index ? index.getX(i + 2) : i + 2;
-      indices[i] = a;
-      indices[i + 1] = flip ? c : b;
-      indices[i + 2] = flip ? b : c;
+      indices[offset++] = shift + a;
+      indices[offset++] = shift + (flip ? c : b);
+      indices[offset++] = shift + (flip ? b : c);
     }
-    out.setIndex(new THREE.BufferAttribute(indices, 1));
-    if (!sourceNormal) out.computeVertexNormals();
-    prepared.push(out);
+    if (!sourceNormal) {
+      // Compute just this part's normals on views of the final buffers,
+      // then rebase its local indices. Preserve authored normals elsewhere.
+      const part = new THREE.BufferGeometry();
+      const end = (base + count) * 3;
+      part.setAttribute('position', new THREE.BufferAttribute(position.subarray(base * 3, end), 3));
+      part.setAttribute('normal', new THREE.BufferAttribute(normal.subarray(base * 3, end), 3));
+      part.setIndex(new THREE.BufferAttribute(indices.subarray(start, offset), 1));
+      part.computeVertexNormals();
+      for (let i = start; i < offset; i++) indices[i] += base;
+    }
+    base += count;
   }
-  if (prepared.length === 0) return null;
-  const merged = prepared.length === 1 ? prepared[0] : mergeGeometries(prepared, false);
-  if (prepared.length > 1) prepared.forEach((geometry) => geometry.dispose());
-  if (!merged) return null;
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;

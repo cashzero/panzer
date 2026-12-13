@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, Suspense } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, Suspense } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,6 +6,8 @@ import { Tank } from './Tank';
 import { BATTLEFIELD_EXPOSURE, BattlefieldLighting } from './rendering/BattlefieldLighting';
 import { BattlefieldPostProcessing } from './rendering/BattlefieldPostProcessing';
 import { Terrain } from './Terrain';
+import { idleFrame, useIdleStages } from './rendering/idleFrame';
+import { DeferredLayer } from './rendering/DeferredLayer';
 import { ProjectileManager } from './ProjectileManager';
 import { Particles } from './Particles';
 import { FlashLights } from './rendering/FlashLights';
@@ -589,14 +591,80 @@ function SceneTerrain() {
   return <Terrain groundCover={useGameStore((state) => state.isMapMode) ? 'hidden' : 'shown'} />;
 }
 
-function ScenePostProcessing() {
-  return <BattlefieldPostProcessing mapMode={useGameStore((state) => state.isMapMode)} />;
+function SceneDetails({ active }: { active: boolean }) {
+  const mapMode = useGameStore(state => state.isMapMode);
+  const ready = useGameStore(state => state.battleReady);
+  const stage = useIdleStages(4, active && ready);
+
+  return (
+    <>
+      {stage >= 1 && <Understory />}
+      {stage >= 4 && <DeferredLayer><HorizonSkirt /></DeferredLayer>}
+      <BattlefieldPostProcessing active={active} mapMode={mapMode} ambientOcclusion={stage >= 2} finishing={stage >= 3} />
+    </>
+  );
 }
 
-export function GameScene() {
+interface SceneProps {
+  active: boolean;
+  onPrepared: () => void;
+}
+
+// Commit the landscape first so its programs can link while React builds
+// the models, even if the player deploys as soon as the map appears.
+function Battlefield({ active, onPrepared, start }: SceneProps & { start: (running: boolean) => void }) {
+  const stage = useIdleStages(3, !active);
+  const complete = active || stage >= 3;
+  const [prepared, setPrepared] = useState(false);
+  useLayoutEffect(() => {
+    if (active && prepared) start(true);
+    else if (complete) setPrepared(true);
+  }, [complete, active, prepared, start]);
+  useEffect(() => {
+    if (prepared && !active) return idleFrame(onPrepared);
+  }, [active, prepared, onPrepared]);
+
+  return (
+    <>
+      <SceneLighting />
+      <FlashLights />
+      <SceneTerrain />
+      {(active || stage >= 1) && <Buildings />}
+      {(active || stage >= 2) && <Trees />}
+      {complete && <ForestScreen />}
+      {complete && <WorldDressing />}
+      {active && prepared && (
+        <>
+          <TrackRepairManager />
+          <PlayerController />
+          <SpottingSystem />
+          <AudioSync />
+          <BattleTanks />
+          <TacticalMapLayer />
+          <ProjectileManager />
+          <TrackMarks />
+          <ImpactDecals />
+          <Particles />
+          <BurningWrecks />
+          <EnemyAI />
+          <AllyAI />
+          <IndependentAllyAI />
+          <BattleReadySignal />
+        </>
+      )}
+      {complete && <SceneDetails active={active && prepared} />}
+    </>
+  );
+}
+
+export function GameScene({ active, onPrepared }: SceneProps) {
+  // Changing the Canvas loop before its children commit would render the
+  // planning scene and synchronously wait on the landscape's shaders.
+  const [running, setRunning] = useState(false);
   return (
     <div className="battlefield-canvas">
       <Canvas
+        frameloop={running ? 'always' : 'never'}
         shadows="percentage"
         dpr={[1, 1.5]}
         camera={{ position: [0, 5, -10], fov: 60, near: 0.08, far: 3600 }}
@@ -609,34 +677,7 @@ export function GameScene() {
         }}
       >
         <Suspense fallback={null}>
-          <SceneLighting />
-
-          <SceneTerrain />
-          <Buildings />
-          <Trees />
-          <Understory />
-          <ForestScreen />
-          <WorldDressing />
-          <HorizonSkirt />
-          <TrackRepairManager />
-          <PlayerController />
-          <SpottingSystem />
-          <AudioSync />
-
-          <BattleTanks />
-          <TacticalMapLayer />
-
-          <ProjectileManager />
-          <TrackMarks />
-          <ImpactDecals />
-          <Particles />
-          <FlashLights />
-          <BurningWrecks />
-          <EnemyAI />
-          <AllyAI />
-          <IndependentAllyAI />
-          <ScenePostProcessing />
-          <BattleReadySignal />
+          <Battlefield active={active} onPrepared={onPrepared} start={setRunning} />
         </Suspense>
       </Canvas>
     </div>

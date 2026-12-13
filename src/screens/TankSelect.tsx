@@ -137,7 +137,7 @@ export function TankPreview({
   const geoProps = { color: scheme.base, destroyedColor: '#555', destroyed: false, ...paint };
   const gunProps = { color: scheme.base, destroyedColor: '#555', destroyed: false, ...paint };
   const tracks = useMemo(() => trackAppearance(def.nationality), [def.nationality]);
-  const trackProps = { ...tracks, destroyedColor: '#555', destroyed: false };
+  const trackProps = { ...tracks, destroyedColor: '#555', destroyed: false, merged: true };
 
   const hullPlates = def.plates.filter((p) => p.parent === 'hull');
   const turretPlates = def.plates.filter((p) => p.parent === 'turret');
@@ -261,7 +261,6 @@ export function TankSelect() {
             gl.toneMappingExposure = 0.9;
           }}
         >
-          <PreviewStudio />
           <Suspense fallback={null}>
             <TankPreview
               key={def.id}
@@ -272,6 +271,7 @@ export function TankSelect() {
               camouflage={scheme}
             />
           </Suspense>
+          <PreviewStudio />
           <OrbitControls
             enablePan={false}
             enableZoom={false}

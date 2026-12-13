@@ -1,7 +1,8 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { getRoadInfluence, type RoadNetwork } from './roads';
-import { GroundMaterial } from './rendering/GroundMaterial';
+import { GroundMaterial, PlanningGroundMaterial, useGroundTextures } from './rendering/GroundMaterial';
+import { DeferredLayer } from './rendering/DeferredLayer';
 import { useGameStore, MAP_SIZE_VALUES } from './store';
 import type { BuildingInstance } from './buildings';
 import { buildTerrainHeights, sampleTerrainHeight } from './terrainHeight';
@@ -151,6 +152,22 @@ export function raycastTerrain(
  */
 export type GroundCover = 'shown' | 'hidden' | 'none';
 
+function BattleSurface({ geometry, groundCover }: { geometry: THREE.BufferGeometry; groundCover: GroundCover }) {
+  const textures = useGroundTextures();
+  const base = <mesh geometry={geometry} receiveShadow><PlanningGroundMaterial /></mesh>;
+  return (
+    <DeferredLayer fallback={base}>
+      {textures && (
+        <>
+          <mesh geometry={geometry} receiveShadow><GroundMaterial textures={textures} /></mesh>
+          {/* Keep the blades mounted across tactical map toggles. */}
+          {groundCover !== 'none' && <GrassField visible={groundCover === 'shown'} />}
+        </>
+      )}
+    </DeferredLayer>
+  );
+}
+
 export function Terrain({ groundCover = 'shown', children }: { groundCover?: GroundCover; children?: ReactNode }) {
   const mapSize = useGameStore((s) => s.mapSize);
   const roadNetwork = useGameStore((s) => s.roadNetwork);
@@ -168,13 +185,7 @@ export function Terrain({ groundCover = 'shown', children }: { groundCover?: Gro
     return geo;
   }, [terrainSize, segments, roadNetwork, buildings]);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  return (
-    <group>
-      <mesh geometry={geometry} receiveShadow>
-        {children ?? <GroundMaterial />}
-      </mesh>
-      {/* Hidden, not unmounted: rebuilding the blades stalled every return from the map. */}
-      {groundCover !== 'none' && <GrassField visible={groundCover === 'shown'} />}
-    </group>
-  );
+  return children
+    ? <mesh geometry={geometry} receiveShadow>{children}</mesh>
+    : <BattleSurface geometry={geometry} groundCover={groundCover} />;
 }

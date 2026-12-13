@@ -23,7 +23,7 @@ interface PlateHoverInfo {
   mouseY: number;
 }
 
-export function OOBEditor() {
+export function OOBEditor({ showPreview, onMapReady }: { showPreview: boolean; onMapReady: () => void }) {
   const oobPlayerTankType = useGameStore((s) => s.oobPlayerTankType);
   const oobPlayerCamouflage = useGameStore((s) => s.oobPlayerCamouflage);
   const mapSize = useGameStore((s) => s.mapSize);
@@ -108,7 +108,7 @@ export function OOBEditor() {
           <OOBTankList side="ally" onHoverTank={setHoveredListTank} />
         </aside>
         <main className="orders__map">
-          <OOBMiniMap />
+          <OOBMiniMap onReady={onMapReady} />
         </main>
         <aside className="orders__force orders__force--enemy">
           <OOBTankList side="enemy" onHoverTank={setHoveredListTank} />
@@ -117,9 +117,8 @@ export function OOBEditor() {
 
       <footer className="orders__vehicle">
         <div className="orders__preview" ref={canvasContainerRef}>
-          <Canvas camera={{ position: [8, 5, 8], fov: 40 }} gl={{ antialias: true }} shadows="percentage"
+          {showPreview && <Canvas camera={{ position: [8, 5, 8], fov: 40 }} gl={{ antialias: true }} shadows="percentage"
             onCreated={({ gl }) => { gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 0.9; }}>
-            <PreviewStudio />
             <Suspense fallback={null}>
               <TankPreview
                 key={previewDef.id}
@@ -129,9 +128,10 @@ export function OOBEditor() {
                 camouflage={previewScheme}
               />
             </Suspense>
+            <PreviewStudio />
             <OrbitControls enablePan={false} enableZoom={false} autoRotate={false}
               minPolarAngle={Math.PI / 6} maxPolarAngle={Math.PI / 2.5} />
-          </Canvas>
+          </Canvas>}
           {hoveredPlate && <PlateTooltip plate={hoveredPlate} />}
         </div>
         <DataPlate compact title={previewDef.displayName} subtitle={vehicleSubtitle(previewDef)} rows={vehicleRows(previewDef)} />

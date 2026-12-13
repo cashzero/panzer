@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo } from 'react';
-import { useLoader, useThree } from '@react-three/fiber';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../store';
 import { groundContacts, groundContactGLSL } from './groundContacts';
@@ -8,6 +8,7 @@ import hexTiling from './vendor/hexTiling.glsl?raw';
 import { getMeadowNoiseUniform, meadowNoise } from './meadowNoise';
 import { getWoodlandMask } from './woodland';
 import { treeLayoutSignature } from '../treeIndex';
+import { idleFrame } from './idleFrame';
 
 /**
  * Ground inputs other shaders read (the grass field). They are uniform
@@ -27,6 +28,66 @@ export const groundShaderInputs = {
 const paths = ['grass004', 'brown_mud_dry', 'gravel_road'].flatMap(
   (name) => ['Diffuse', 'nor_gl'].map((map) => `/assets/terrain/${name}/${map}.jpg`),
 ).concat('/assets/terrain/aerial_grass_rock/Diffuse.jpg');
+
+// Decode the full-resolution scans off the draw path. ImageBitmap must
+// handle the Y flip during decode, since WebGL ignores flipY for bitmaps.
+const scans = typeof createImageBitmap === 'function'
+  ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' })
+  : new THREE.ImageLoader();
+
+// Cache the decoded images across battles, but never a failed request.
+let pending: Promise<(ImageBitmap | HTMLImageElement)[] | null> | undefined;
+function loadScans() {
+  return pending ??= Promise.all(paths.map(path => scans.loadAsync(path))).catch(error => {
+    pending = undefined;
+    console.warn('Using the low-detail terrain because a ground scan failed to load.', error);
+    return null;
+  });
+}
+
+export function preloadGroundScans() {
+  void loadScans();
+}
+
+/** Keep the land-use material until every scan has reached this GPU context.
+ * Upload at most one per frame and leave the first battle frames alone. */
+export function useGroundTextures() {
+  const gl = useThree(state => state.gl);
+  const [ready, setReady] = useState<THREE.Texture[] | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    let cancel: (() => void) | undefined;
+    const textures: THREE.Texture[] = [];
+    loadScans().then(images => {
+      if (!images || disposed) return;
+      const upload = () => {
+        const { gameScreen, battleReady } = useGameStore.getState();
+        if (gameScreen === 'deploying' || (gameScreen === 'playing' && !battleReady)) {
+          cancel = idleFrame(upload);
+          return;
+        }
+        const index = textures.length;
+        const texture = new THREE.Texture(images[index]);
+        texture.flipY = scans instanceof THREE.ImageLoader;
+        texture.colorSpace = index % 2 === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+        texture.needsUpdate = true;
+        gl.initTexture(texture);
+        textures.push(texture);
+        if (textures.length === images.length) setReady(textures);
+        else cancel = idleFrame(upload);
+      };
+      cancel = idleFrame(upload);
+    });
+    return () => {
+      disposed = true;
+      cancel?.();
+      textures.forEach(texture => texture.dispose());
+    };
+  }, [gl]);
+  return ready;
+}
 
 function useGroundMaps() {
   const roadNetwork = useGameStore((s) => s.roadNetwork);
@@ -59,11 +120,9 @@ function useGroundMaps() {
   return { splat, woodland, size: roadNetwork.terrainSize };
 }
 
-/** At planning scale the land-use maps suffice. Fetch the close-up scans
- * in the background without suspending the map or uploading them here. */
+/** At planning scale the land-use maps suffice. */
 export function PlanningGroundMaterial() {
   const { splat, woodland, size } = useGroundMaps();
-  useEffect(() => { useLoader.preload(THREE.TextureLoader, paths); }, []);
   const material = useMemo(() => {
     const ground = new THREE.MeshLambertMaterial({ map: splat.ground });
     ground.customProgramCacheKey = () => 'planning-ground-v1';
@@ -100,27 +159,15 @@ export function PlanningGroundMaterial() {
   return <primitive object={material} attach="material" />;
 }
 
-export function GroundMaterial() {
-  // useTexture also uploads the unconfigured originals. Only the configured
-  // clones should reach the GPU, once per battle context.
-  const loaded = useLoader(THREE.TextureLoader, paths);
-  const gl = useThree((state) => state.gl);
+export function GroundMaterial({ textures }: { textures: THREE.Texture[] }) {
   const { splat, woodland, size } = useGroundMaps();
-  const textures = useMemo(() => loaded.map((source, index) => {
-    const texture = source.clone();
-    texture.colorSpace = index % 2 === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    texture.needsUpdate = true;
-    return texture;
-  }), [loaded, gl]);
 
   const material = useMemo(() => {
     const ground = new THREE.MeshPhysicalMaterial({
       map: textures[0], normalMap: textures[1], normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 1, metalness: 0, specularIntensity: 0, dithering: true,
     });
-    ground.customProgramCacheKey = () => 'ground-splat-hex-v7';
+    ground.customProgramCacheKey = () => 'ground-splat-hex-v8';
     ground.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
         macroAlbedo: { value: textures[6] },
@@ -129,9 +176,6 @@ export function GroundMaterial() {
         roadAlbedo: { value: textures[4] }, roadNormal: { value: textures[5] },
         groundSplat: { value: splat.ground }, cropSplat: { value: splat.crops }, woodSplat: { value: woodland }, groundSize: { value: size },
         groundContacts, meadowNoiseMap: getMeadowNoiseUniform(),
-        hexTilingUseContrastCorrectedBlending: { value: false },
-        hexTilingPatchScale: { value: 2 }, hexTilingLookupSkipThreshold: { value: 0.01 },
-        hexTilingTextureSampleCoefficientExponent: { value: 8 },
       });
       shader.vertexShader = 'varying vec3 vGroundPosition;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
@@ -175,14 +219,22 @@ export function GroundMaterial() {
         vec2 soilUv = groundUv * 1.35;
         vec2 roadUv = groundUv * 0.95;
         vec2 groundDx = dFdx(groundUv), groundDy = dFdy(groundUv);
-        vec3 groundColor;
-        if (roadWeight > 0.995) {
-          groundColor = textureNoTileNeyret(roadAlbedo, roadUv, groundDx * 0.95, groundDy * 0.95).rgb;
-        } else {
-          groundColor = textureNoTileNeyret(grassAlbedo, grassUv, groundDx * 1.64, groundDy * 1.64).rgb;
-          if (soilWeight > 0.01) groundColor = mix(groundColor, textureNoTileNeyret(soilAlbedo, soilUv, groundDx * 1.35, groundDy * 1.35).rgb, soilWeight);
-          if (roadWeight > 0.005) groundColor = mix(groundColor, textureNoTileNeyret(roadAlbedo, roadUv, groundDx * 0.95, groundDy * 0.95).rgb, roadWeight);
+        GroundSample surface = GroundSample(vec3(0.0), vec3(0.0));
+        if (roadWeight <= 0.995) {
+          surface = sampleGround(grassAlbedo, grassNormal, grassUv, groundDx * 1.64, groundDy * 1.64);
+          if (soilWeight > 0.01) {
+            GroundSample soil = sampleGround(soilAlbedo, soilNormal, soilUv, groundDx * 1.35, groundDy * 1.35);
+            surface.color = mix(surface.color, soil.color, soilWeight);
+            surface.normal = mix(surface.normal, soil.normal, soilWeight);
+          }
         }
+        if (roadWeight > 0.005) {
+          GroundSample road = sampleGround(roadAlbedo, roadNormal, roadUv, groundDx * 0.95, groundDy * 0.95);
+          float blend = roadWeight > 0.995 ? 1.0 : roadWeight;
+          surface.color = mix(surface.color, road.color, blend);
+          surface.normal = mix(surface.normal, road.normal, blend);
+        }
+        vec3 groundColor = surface.color;
         float grassWeight = (1.0 - roadWeight) * (1.0 - soilWeight);
         groundColor = mix(groundColor, groundColor * (0.55 + macroColor * 2.5), grassWeight * 0.65);
         // Late-summer pasture: pull the lush scan toward straw and olive; take
@@ -275,15 +327,7 @@ export function GroundMaterial() {
         }
       `);
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
-        vec3 groundNormal;
-        if (roadWeight > 0.995) {
-          groundNormal = textureNoTileNeyret(roadNormal, roadUv, groundDx * 0.95, groundDy * 0.95).xyz;
-        } else {
-          groundNormal = textureNoTileNeyret(grassNormal, grassUv, groundDx * 1.64, groundDy * 1.64).xyz;
-          if (soilWeight > 0.01) groundNormal = mix(groundNormal, textureNoTileNeyret(soilNormal, soilUv, groundDx * 1.35, groundDy * 1.35).xyz, soilWeight);
-          if (roadWeight > 0.005) groundNormal = mix(groundNormal, textureNoTileNeyret(roadNormal, roadUv, groundDx * 0.95, groundDy * 0.95).xyz, roadWeight);
-        }
-        groundNormal = groundNormal * 2.0 - 1.0;
+        vec3 groundNormal = surface.normal * 2.0 - 1.0;
         // Sub-pixel relief fades before it can shimmer along the horizon.
         float normalFade = 1.0 - smoothstep(45.0, 180.0, length(vViewPosition));
         groundNormal.xy *= normalScale * normalFade * (1.0 + roadWeight * 0.52 - rut * 0.65);
@@ -312,6 +356,5 @@ export function GroundMaterial() {
     groundShaderInputs.groundSize.value = size;
   }, [splat, woodland, textures, size]);
   useEffect(() => () => material.dispose(), [material]);
-  useEffect(() => () => textures.forEach((texture) => texture.dispose()), [textures]);
   return <primitive object={material} attach="material" />;
 }

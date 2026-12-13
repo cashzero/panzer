@@ -22,6 +22,9 @@ node docs/perf/deploy.mjs
 | `planningMs` | 開啟網頁到規劃地圖的格線標籤可見 |
 | `readyMs` | 點擊 Deploy 到載入畫面開始淡出 |
 | `visibleMs` | 點擊 Deploy 到載入畫面完全移除，含淡出時間 |
+| `totalMs` | 開啟網頁到載入畫面完全移除，含規劃頁停留與按鈕回應時間 |
+
+設定 `PERF_DWELL_MS=5000` 可在規劃地圖顯示後停留五秒再部署。設定 `PERF_HOLD_TERRAIN=1` 會暫停高解析地表下載，直到能進場並用 M 鍵開關地圖才恢復。此模式另列暫停的貼圖數量 `heldScans`，以及恢復下載到第一次取得高解析地表法線貼圖 uniform 的時間 `upgradeMs`。若貼圖阻塞進場或恢復下載後沒有切換材質，測試會失敗。
 
 ## `bench.mjs`
 
