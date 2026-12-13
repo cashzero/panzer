@@ -586,7 +586,7 @@ function SceneLighting() {
 }
 
 function SceneTerrain() {
-  return <Terrain showGroundCover={!useGameStore((state) => state.isMapMode)} />;
+  return <Terrain groundCover={useGameStore((state) => state.isMapMode) ? 'hidden' : 'shown'} />;
 }
 
 function ScenePostProcessing() {

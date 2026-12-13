@@ -367,6 +367,9 @@ export function GrassField({ visible = true }: { visible?: boolean }) {
     (mesh.material as THREE.Material).dispose();
   }), [layers]);
 
+  // The ground reads these too: do not leave a battle's footprints on the planning map.
+  useEffect(() => () => groundContacts.value.forEach((slot) => slot.set(0, 0, 0, 0)), []);
+
   useFrame(({ clock }) => {
     grassTime.value = reducedMotion.matches ? 0 : clock.elapsedTime;
     const ready = groundShaderInputs.groundSplat.value !== null;

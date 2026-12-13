@@ -149,7 +149,15 @@ export function raycastTerrain(
   return null;
 }
 
-export function Terrain({ showGroundCover = true }: { showGroundCover?: boolean }) {
+/**
+ * `hidden` keeps the grass mounted but undrawn, for a battle that will show it
+ * again. `none` never mounts it. A scene without its own render pass must use
+ * `none`: GrassField subscribes to the frame loop with a positive priority,
+ * which turns off React Three Fiber's automatic rendering.
+ */
+export type GroundCover = 'shown' | 'hidden' | 'none';
+
+export function Terrain({ groundCover = 'shown' }: { groundCover?: GroundCover }) {
   const mapSize = useGameStore((s) => s.mapSize);
   const roadNetwork = useGameStore((s) => s.roadNetwork);
   const buildings = useGameStore((s) => s.buildings);
@@ -177,7 +185,7 @@ export function Terrain({ showGroundCover = true }: { showGroundCover?: boolean 
         <GroundMaterial />
       </mesh>
       {/* Hidden, not unmounted: rebuilding the blades stalled every return from the map. */}
-      <GrassField visible={showGroundCover} />
+      {groundCover !== 'none' && <GrassField visible={groundCover === 'shown'} />}
     </group>
   );
 }

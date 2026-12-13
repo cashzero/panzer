@@ -269,7 +269,7 @@ export function OOBMiniMap() {
         <hemisphereLight args={['#fbf6e6', '#8a8a70', 1.6]} />
         <directionalLight position={[100, 300, 50]} intensity={0.9} />
         <OOBMapCamera />
-        <Terrain showGroundCover={false} />
+        <Terrain groundCover="none" />
         <Trees />
         <Buildings clickThrough />
         <MapGrid size={MAP_SIZE_VALUES[mapSize]} />
