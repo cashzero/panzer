@@ -211,6 +211,7 @@ Useful material roles:
 - `track`
 - `trackRubber`
 - `steel`
+- `brass`
 - `lamp`
 - `mantlet`
 - `barrel`
@@ -234,10 +235,31 @@ Implemented helpers:
 - `hull.side_profile_extrude`
 - `tracks.stadium_belt`
 - `detail.wire_rack_box`
+- `detail.crew_member` (params `pose`: `standing`, `seated` or `leaning`, and `phase`: idle animation offset)
 
 Declared but not yet implemented helpers will warn and render nothing, so do not rely on them unless you add helper support first.
 
-### 7. Verify the module loads
+### 7. Follow the track and open-top standards
+
+These apply to every new or reworked tank. The rules are in `openspec/specs/track-finish/spec.md` and `openspec/specs/open-top-fighting-compartment/spec.md`.
+
+Tracks (reference: `src/tanks/sherman/`):
+- Set no track colours in `model.json`. `trackAppearance` in `src/tanks/core/trackFinish.ts` picks the finish from `meta.nationality`; add a nation's palette there.
+- Include an `extrude` belt whose id contains `continuous-track`.
+- Batch the shoes into one flat-shaded `polyhedron` per side, with an id ending in `-track-shoes` and the `track` role. Put separate guide teeth in `-guide-links`. Other id endings do not receive the finish.
+- Use eight vertices per solid. Corners 0, 1, 4 and 5 face the road; 2, 3, 6 and 7 point into the belt. The wear and dust depend on this order.
+- Use `trackRubber` for tyres and other rubber parts.
+- If the tank's nation has a finish, add its id to the colour test in `src/tanks/core/runningGear.test.ts`.
+
+Open-topped turrets (reference: `src/tanks/m10/`):
+- Make the turret shell hollow, cut an opening in the hull deck and put the recessed floor in the `hull` slot. Remove internal hull faces that would cover it.
+- Put the ring ledge, seats and stowage in the `turret` slot, and parts that elevate with the gun in the `gun` slot.
+- Place each `detail.crew_member` directly in the `turret` slot, never inside a group: nested crew are baked into the static batch and stay on the wreck. The origin is at the hips. Give each member a different `phase`.
+- Keep the crew at least 0.05 m below the turret rim, with seated hips on a cushion and standing boots on the floor.
+- Define no turret roof plate. Keep the hull roof plate at deck height across the opening. Crew get no plates.
+- Cover the fit and the two floor heights with tests modelled on `src/tanks/m10/crew.test.ts` and `armor.test.ts`.
+
+### 8. Verify the module loads
 
 The tank should appear automatically once the folder exports a valid `tankModule` or `definition`.
 
@@ -256,6 +278,8 @@ npm run lint
 - [ ] Armor plates include stable `id` values and cover major surfaces
 - [ ] Mount offsets and muzzle distance line up with the rendered model
 - [ ] Material roles are used instead of custom per-mesh material logic
+- [ ] Track shoes follow the id, role and vertex-order rules in step 7
+- [ ] An open-topped turret has a recessed floor, crew, no roof plate and its own fit tests
 - [ ] `npm run lint` passes
 
 ## Legacy note
