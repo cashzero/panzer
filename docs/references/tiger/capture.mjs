@@ -13,7 +13,12 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`${process.env.TIGER_QA_URL??'http://127.0.0.1:3000'}/docs/references/tiger/compare.html`);
   await page.waitForFunction(()=>Object.keys(window.tigerQA??{}).length===4);
-  await page.waitForFunction(()=>Object.keys(window.tigerQA.front.measure()).length>150);
+  await page.locator('#reference').evaluate(img=>img.decode());
+  await page.waitForFunction(()=>Object.values(window.tigerQA).every(view=>{
+    const nodes=view.measure();
+    return nodes['left-continuous-track'] && nodes['right-continuous-track']
+      && nodes['front-armored-plate'] && nodes['rear-stowage-bin'] && nodes['muzzle-brake-baffle-2'];
+  }));
   await page.evaluate(()=>document.fonts.ready);
   await page.screenshot({path:`${output}${label}.png`});
   const bounds=await page.evaluate(()=>window.tigerQA.front.measure());

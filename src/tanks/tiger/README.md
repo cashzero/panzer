@@ -6,11 +6,11 @@ The model follows the early Tiger I / Ausf. H1 layout shown in the
 It is a game-scale approximation rather than a production-exact reconstruction.
 
 The downloaded drawings and reproducible orthographic comparison are in
-[`docs/references/tiger`](../../../docs/references/tiger/README.md). Three
-comparison/correction passes calibrated the upper hull, turret height and plan,
-wheel spacing, cupola, gun axis, muzzle, mudguards and rear fittings. The final
-18 scan landmarks are within 7.90 pixels of the reference at 143–149 pixels/m;
-see the measurement report for the individual residuals and source limitations.
+[`docs/references/tiger`](../../../docs/references/tiger/README.md). The latest
+visual pass adds a sloped roof, a curved stowage bin, raised hatch surrounds,
+four sloping fender sections per side, stepped wheel faces and a revised rear
+deck with raised hoses. All 30 [measured landmarks](../../../docs/references/tiger/measurements.md)
+are within 7.90 pixels of the reference on the 1344 × 1848 sheet.
 
 Key calibrated dimensions: 3.56 m across the track belts, 0.72 m belt width,
 0.80 m road-wheel diameter, 0.535 m axle pitch, 1.82 m hull deck, 2.645 m turret
@@ -19,7 +19,7 @@ The turret shell plan is 2.29 m wide by 2.319 m long. The turret is centered at
 Z=0 and the muzzle exit is at Z=5.27 m with the gun forward and level.
 
 Key features are a vertical-sided upper hull, D-shaped rolled turret, wide curved
-mantlet, left-rear drum cupola, rectangular loader hatch, solid rear stowage bin,
+mantlet, left-rear drum cupola, rectangular loader hatch, curved rear stowage bin,
 twin vertical exhausts, Feifel filters and intake hoses, and an open two-chamber
 muzzle brake. The earlier mixed-period flat turret overlays and twin turret
 antennas are replaced with this consistent early-production appearance.
@@ -30,8 +30,6 @@ The 720 mm track belt follows raised sprocket/idler ends and a sagging upper run
 96 tread ribs are batched into one polyhedron per side. Each eight-vertex and
 twelve-face group describes one rib. Coordinates are meters, +Z forward, +Y up.
 
-Mounts, muzzle distance and armor boxes follow the revised surfaces. New lower
-hull and curved turret panels inherit the existing corresponding 80 mm game
-armor value; they are not a historical armor rebalance. Existing weapon, health,
-mobility, traverse and armor-thickness values are preserved. Changing the surface
-geometry necessarily changes hit coverage; the hitboxes remain approximations.
+The December 2026 visual pass preserves the existing mounts, collision boxes
+and gameplay values. The collision boxes approximate the main volumes and
+do not follow small fittings or every contour of the mesh.

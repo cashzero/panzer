@@ -6,7 +6,9 @@ Downloaded 2026-09-20:
 
 - [Drawing Database: Tiger I](https://drawingdatabase.com/tiger-i/),
   [original PNG](https://drawingdatabase.com/wp-content/uploads/2015/02/sdkfz181-pzkpfwvi-ausfh1-tiger.png):
-  `tiger-i-h1-four-view.png`, 1344 × 1848 pixels. Side, top, front and rear views.
+  `tiger-i-h1-four-view.png`, 2210 × 3040 pixels. Side, top, front and rear views.
+  Downloaded again on 2026-12-13 and verified against the local copy.
+  Both have SHA-256 `3670f29b730a6baf8f89f04d444c5dd353d039f49888db9c3d4a255114b9ffef`.
 - [David Byrden: turret dimensions](https://tiger1.info/EN/Turret-dimensions.html),
   [original GIF](https://tiger1.info/pictures/TurretProfileDimensions.gif):
   `turret-dimensions.gif` and a lossless PNG conversion. The page distinguishes
@@ -17,7 +19,8 @@ Downloaded 2026-09-20:
 
 Render the actual `ParametricTankRenderer` with orthographic cameras, neutral
 turret traverse and gun elevation. Overlay the unchanged downloaded drawing at
-60% opacity. The same fixed cameras and image coordinates are used in every pass.
+60% opacity on a 1344 × 1848 comparison sheet. All pixel measurements below
+use this display size. The same fixed cameras and image coordinates are used in every pass.
 Side calibration is 143 pixels/m (800 mm wheel diameter); top/front/rear use
 149 pixels/m (3.56 m outside track span). Each view has a uniform scale; the
 model is never stretched per view. The scan views differ slightly in alignment
@@ -38,16 +41,32 @@ sloping fender line and individual production details are not exact reconstructi
 2. `iteration-1.png`: corrected major dimensions, offsets and handedness.
 3. `iteration-2.png`: refined turret plan, mudguard reach, antenna location,
    rear jack orientation and associated turret armor bounds.
-4. `after.png`: final pass, including muzzle-brake height, stowage-bin reach
-   and correctly oriented Feifel hoses. `after-model.png` shows the model alone.
+4. `calibration.png` records the original September pass, including muzzle-brake
+   height, stowage-bin reach and Feifel hoses.
 
-[`measurements.md`](measurements.md) records 18 independent image landmarks.
-All pass the declared 12 pixel tolerance; largest residual is 7.89 px (about
-55 mm at the side-view scale). The verification also checks the editor schema,
-800 mm wheel diameter, 265 mm cupola drum and rendered muzzle/spawn agreement.
-`after-bounds.json` contains actual world bounds of 309 named rendered nodes.
-Weapons, armor thicknesses, health and mobility tuning are unchanged; surface
-and armor-box positions necessarily alter hit coverage.
+## Visual refinement on 2026-12-13
+
+The baseline is `7f44f01a35cb87c9873ef69bfbab2b78daa85152`. The new pass
+changes only the render geometry in `model.json`. The game parameters, mounts
+and collision boxes in `tank.json` are unchanged.
+
+- `detail-before.png` shows the baseline with the current renderer.
+- `detail-1.png` shows the sloping four-section fenders, layered wheels, smoother
+  belt outline, curved bin, inset hatches and revised rear deck.
+- `detail-2.png` shows the raised hose bends and revised front and rear fittings.
+- `detail-3.png` shows the sloped roof and revised front edging.
+- `after.png` includes the final correction where the lower body crossed the
+  front deck. `after-model.png` shows the four views without the overlay.
+  `visual-comparison.png` shows the baseline and final merged models at two angles.
+
+[`measurements.md`](measurements.md) keeps the original 18 landmarks and adds
+12 across all four views, including the first rear-view checks. On those 12
+points the mean absolute difference fell from 19.79 to 1.41 px. All 30
+points now pass the existing 12 px tolerance. The largest difference is 7.89 px.
+These are selected landmarks, so the result does not measure every contour.
+The verification also checks the editor schema, wheel diameter, cupola height
+and rendered muzzle/spawn agreement. `after-bounds.json` contains bounds for
+428 named nodes.
 
 ## Reproduce
 
