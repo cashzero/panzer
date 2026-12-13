@@ -78,6 +78,42 @@ test('US track colours survive batching and follow moving links on both sides', 
   tracks.trackMat.dispose();
 });
 
+test('batched shoes follow the corner order, role and winding the track finish relies on', () => {
+  const standard: string[] = [];
+  for (const dir of readdirSync(tanks, { withFileTypes: true })) {
+    if (!dir.isDirectory() || dir.name === 'core') continue;
+    const { tracksLeft, tracksRight } = model(dir.name).slots;
+    for (const nodes of [tracksLeft, tracksRight]) {
+      const batch = nodes.find(node => node.id.endsWith('-track-shoes'));
+      if (!batch) continue;
+      assert.ok(batch.type === 'polyhedron' && !batch.smoothShading, dir.name);
+      assert.equal(batch.materialRole, 'track', dir.name);
+      if (nodes === tracksLeft) standard.push(dir.name);
+      const corners = batch.vertices.map(v => new THREE.Vector3(...v));
+      const volumes = new Array(corners.length / 8).fill(0);
+      for (const face of batch.faces) {
+        const solid = Math.floor(face[0] / 8);
+        assert.ok(face.every(i => Math.floor(i / 8) === solid), dir.name);
+        const [a, b, c] = face.map(i => corners[i].clone().sub(corners[solid * 8]));
+        volumes[solid] += a.dot(b.cross(c));
+      }
+      assert.ok(volumes.every(v => v > 0), dir.name + ' faces must point outward');
+      const ground = Math.min(...corners.map(v => v.y));
+      let checked = 0;
+      for (let i = 0; i < corners.length; i += 8) {
+        const mean = (axis: 'y' | 'z', picks: number[]) => picks.reduce((sum, k) => sum + corners[i + k][axis], 0) / 4;
+        // Only the level ground run has a fixed up direction.
+        if (Math.abs(corners[i].z) > 1 || mean('y', [0, 1, 4, 5]) > ground + 0.05) continue;
+        assert.ok(mean('y', [0, 1, 4, 5]) < mean('y', [2, 3, 6, 7]), dir.name + ' road corners');
+        assert.ok(Math.abs(mean('z', [1, 2, 5, 6]) - mean('z', [0, 3, 4, 7])) > 0.02, dir.name + ' worn edge');
+        checked++;
+      }
+      assert.ok(checked > 8, dir.name);
+    }
+  }
+  for (const id of ['sherman', 'm10', 'tiger', 'panzer3']) assert.ok(standard.includes(id), id);
+});
+
 test('other nations and damaged tracks retain their assigned colours', () => {
   for (const [nation, damage] of [['Germany'], ['Soviet Union'], ['USA', '#5a1a1a'], ['USA', '#2a2622']]) {
     const tracks = trackAppearance(nation, '#24251f', damage);

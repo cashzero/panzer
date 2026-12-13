@@ -53,4 +53,5 @@ Both track slots SHALL contain a `continuous-track` belt. Batched shoes SHALL be
 #### Scenario: New track model is checked
 - **WHEN** a tank with batched shoes is added
 - **THEN** `runningGear.test.ts` finds matching belts, shoe counts and axles on both sides
+- **AND** the same test rejects a `-track-shoes` batch with the wrong role, corner order or inward-facing triangles
 - **AND** a tank whose nation has a finish is included in the track colour test
