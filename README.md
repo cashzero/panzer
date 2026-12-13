@@ -4,7 +4,7 @@ A browser WW2 tank battle simulator (React 19, Three.js / React Three Fiber, Zus
 
 ## Highlights
 
-- **Tanks**: Sherman, M4A1, M4A2 (76), M10 GMC, Tiger I, Panther, Panzer II/III/IV, StuG III G, T-34/76 — each defined as JSON (`src/tanks/<id>/`).
+- **Tanks**: Sherman, M4A1, M4A2 (76), M10 GMC, Tiger I, Panther, Panzer II/III/IV, StuG III G, T-34/76, KV-1 (1941) — each defined as JSON (`src/tanks/<id>/`).
 - **Combat**: OBB armour plates, angle-based effective armour, ricochets above 70°, range-based penetration falloff, zeroed gunner sight with drop compensation.
 - **AI**: role-based enemy and allied AI with spotting, navigation around forests, and commandable wingmen (stances, fire control, waypoints).
 - **World**: seeded roads, villages, farms, fields, forests and hedgerows; blade grass and physical-scale effects.

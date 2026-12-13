@@ -1,0 +1,753 @@
+{
+  "schemaVersion": 1,
+  "id": "kv1",
+  "renderMode": "parametric",
+  "catalog": {
+    "sortOrder": 12
+  },
+  "meta": {
+    "displayName": "KV-1 (1941)",
+    "description": "A Soviet heavy tank with a tall welded turret and wide tracks. The KV-1 trades the speed and agility of the T-34 for heavier armor on all sides.",
+    "nationality": "Soviet Union",
+    "year": 1941
+  },
+  "appearance": {
+    "baseColor": "#4c5536"
+  },
+  "durability": {
+    "health": 330,
+    "trackHealth": 145,
+    "armorSummary": {
+      "front": 75,
+      "side": 75,
+      "rear": 70,
+      "turret": 90
+    }
+  },
+  "mounts": {
+    "turretOffset": [0, 1.68, 0.46],
+    "gunPivotOffset": [0, 0.53, 1.015],
+    "muzzleDistance": 2.46,
+    "broadPhaseRadius": 5
+  },
+  "mobility": {
+    "horsepower": 600,
+    "weight": 47,
+    "maxSpeed": 9.4,
+    "maxReverseSpeed": 3,
+    "acceleration": 4.4,
+    "deceleration": 7.5,
+    "trackWidth": 2.66,
+    "turnRateLimit": 0.36,
+    "rotationalInertia": 3.6
+  },
+  "traverse": {
+    "turretSpeed": 0.21,
+    "gunSpeed": 0.09,
+    "maxElevationDeg": 25,
+    "maxDepressionDeg": 6
+  },
+  "weapons": {
+    "caliber": 76,
+    "reloadTime": 7000,
+    "ammo": {
+      "AP": {
+        "penetration": 69,
+        "velocity": 662,
+        "damage": 350,
+        "drop": 0.1,
+        "dispersion": 0.0018
+      },
+      "APC": {
+        "penetration": 75,
+        "velocity": 655,
+        "damage": 420,
+        "drop": 0.1,
+        "dispersion": 0.0018
+      },
+      "HE": {
+        "penetration": 20,
+        "velocity": 680,
+        "damage": 550,
+        "drop": 0.22,
+        "dispersion": 0.0022
+      }
+    }
+  },
+  "armorModel": {
+    "plates": [
+      {
+        "id": "lower-bow",
+        "name": "Lower Bow",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.448058, 0.97],
+        "position": [0, 0.704292, 2.787397],
+        "rotation": [0.943726, -1.570796, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "nose",
+        "name": "Nose",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.072, 0.97],
+        "position": [0, 0.98, 3.12],
+        "rotation": [0, -1.570796, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "glacis",
+        "name": "Glacis",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.496157, 0.97],
+        "position": [0, 1.115896, 2.682724],
+        "rotation": [-1.325818, -1.570796, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-front",
+        "name": "Hull Front",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.244991, 0.97],
+        "position": [0, 1.45991, 2.126748],
+        "rotation": [-0.343024, -1.570796, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-roof",
+        "name": "Hull Roof",
+        "zone": "hull",
+        "halfExtents": [0.015, 2.467, 0.97],
+        "position": [0, 1.665, -0.365],
+        "rotation": [-1.570796, -1.570796, 0],
+        "armorThickness": 30,
+        "parent": "hull"
+      },
+      {
+        "id": "engine-rear",
+        "name": "Engine Rear",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.315981, 0.97],
+        "position": [0, 1.440101, -2.98255],
+        "rotation": [-2.416363, -1.570796, 0],
+        "armorThickness": 70,
+        "parent": "hull"
+      },
+      {
+        "id": "rear-lip",
+        "name": "Rear Lip",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.122, 0.97],
+        "position": [0, 1.14, -3.17],
+        "rotation": [3.141593, -1.570796, 0],
+        "armorThickness": 70,
+        "parent": "hull"
+      },
+      {
+        "id": "lower-rear",
+        "name": "Lower Rear",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.398065, 0.97],
+        "position": [0, 0.75255, -2.955669],
+        "rotation": [2.516706, -1.570796, 0],
+        "armorThickness": 70,
+        "parent": "hull"
+      },
+      {
+        "id": "belly",
+        "name": "Belly",
+        "zone": "hull",
+        "halfExtents": [0.97, 0.015, 2.62],
+        "position": [0, 0.445, -0.15],
+        "rotation": [0, 0, 0],
+        "armorThickness": 30,
+        "parent": "hull"
+      },
+      {
+        "id": "left-side",
+        "name": "Left Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.644, 2.497],
+        "position": [-0.94, 1.055, -0.297],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "left-bow-side",
+        "name": "Left Bow Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.403, 0.312],
+        "position": [-0.94, 0.833, 2.484],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "left-nose-side",
+        "name": "Left Nose Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.18, 0.19],
+        "position": [-0.94, 0.964, 2.962],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "left-rear-side",
+        "name": "Left Rear Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.392, 0.221],
+        "position": [-0.94, 1.068, -2.979],
+        "rotation": [0, 0, 0],
+        "armorThickness": 70,
+        "parent": "hull"
+      },
+      {
+        "id": "track-left-center",
+        "name": "Track Left Center",
+        "zone": "track",
+        "halfExtents": [0.02, 0.57, 2.243],
+        "position": [-1.664, 0.57, 0],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-front-1",
+        "name": "Track Left Front 1",
+        "zone": "track",
+        "halfExtents": [0.02, 0.525, 0.143],
+        "position": [-1.664, 0.615, 2.38],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-rear-1",
+        "name": "Track Left Rear 1",
+        "zone": "track",
+        "halfExtents": [0.02, 0.525, 0.143],
+        "position": [-1.664, 0.615, -2.38],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-front-2",
+        "name": "Track Left Front 2",
+        "zone": "track",
+        "halfExtents": [0.02, 0.468, 0.143],
+        "position": [-1.664, 0.672, 2.66],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-rear-2",
+        "name": "Track Left Rear 2",
+        "zone": "track",
+        "halfExtents": [0.02, 0.468, 0.143],
+        "position": [-1.664, 0.672, -2.66],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-front-3",
+        "name": "Track Left Front 3",
+        "zone": "track",
+        "halfExtents": [0.02, 0.4175, 0.123],
+        "position": [-1.664, 0.7225, 2.92],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-rear-3",
+        "name": "Track Left Rear 3",
+        "zone": "track",
+        "halfExtents": [0.02, 0.4175, 0.123],
+        "position": [-1.664, 0.7225, -2.92],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-front-4",
+        "name": "Track Left Front 4",
+        "zone": "track",
+        "halfExtents": [0.02, 0.325, 0.073],
+        "position": [-1.664, 0.715, 3.11],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-rear-4",
+        "name": "Track Left Rear 4",
+        "zone": "track",
+        "halfExtents": [0.02, 0.325, 0.073],
+        "position": [-1.664, 0.715, -3.11],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-front-5",
+        "name": "Track Left Front 5",
+        "zone": "track",
+        "halfExtents": [0.02, 0.188, 0.0455],
+        "position": [-1.664, 0.714, 3.2225],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "track-left-rear-5",
+        "name": "Track Left Rear 5",
+        "zone": "track",
+        "halfExtents": [0.02, 0.188, 0.0455],
+        "position": [-1.664, 0.714, -3.2225],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "left"
+      },
+      {
+        "id": "right-side",
+        "name": "Right Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.644, 2.497],
+        "position": [0.94, 1.055, -0.297],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "right-bow-side",
+        "name": "Right Bow Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.403, 0.312],
+        "position": [0.94, 0.833, 2.484],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "right-nose-side",
+        "name": "Right Nose Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.18, 0.19],
+        "position": [0.94, 0.964, 2.962],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "hull"
+      },
+      {
+        "id": "right-rear-side",
+        "name": "Right Rear Side",
+        "zone": "hull",
+        "halfExtents": [0.03, 0.392, 0.221],
+        "position": [0.94, 1.068, -2.979],
+        "rotation": [0, 0, 0],
+        "armorThickness": 70,
+        "parent": "hull"
+      },
+      {
+        "id": "track-right-center",
+        "name": "Track Right Center",
+        "zone": "track",
+        "halfExtents": [0.02, 0.57, 2.243],
+        "position": [1.664, 0.57, 0],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-front-1",
+        "name": "Track Right Front 1",
+        "zone": "track",
+        "halfExtents": [0.02, 0.525, 0.143],
+        "position": [1.664, 0.615, 2.38],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-rear-1",
+        "name": "Track Right Rear 1",
+        "zone": "track",
+        "halfExtents": [0.02, 0.525, 0.143],
+        "position": [1.664, 0.615, -2.38],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-front-2",
+        "name": "Track Right Front 2",
+        "zone": "track",
+        "halfExtents": [0.02, 0.468, 0.143],
+        "position": [1.664, 0.672, 2.66],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-rear-2",
+        "name": "Track Right Rear 2",
+        "zone": "track",
+        "halfExtents": [0.02, 0.468, 0.143],
+        "position": [1.664, 0.672, -2.66],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-front-3",
+        "name": "Track Right Front 3",
+        "zone": "track",
+        "halfExtents": [0.02, 0.4175, 0.123],
+        "position": [1.664, 0.7225, 2.92],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-rear-3",
+        "name": "Track Right Rear 3",
+        "zone": "track",
+        "halfExtents": [0.02, 0.4175, 0.123],
+        "position": [1.664, 0.7225, -2.92],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-front-4",
+        "name": "Track Right Front 4",
+        "zone": "track",
+        "halfExtents": [0.02, 0.325, 0.073],
+        "position": [1.664, 0.715, 3.11],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-rear-4",
+        "name": "Track Right Rear 4",
+        "zone": "track",
+        "halfExtents": [0.02, 0.325, 0.073],
+        "position": [1.664, 0.715, -3.11],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-front-5",
+        "name": "Track Right Front 5",
+        "zone": "track",
+        "halfExtents": [0.02, 0.188, 0.0455],
+        "position": [1.664, 0.714, 3.2225],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "track-right-rear-5",
+        "name": "Track Right Rear 5",
+        "zone": "track",
+        "halfExtents": [0.02, 0.188, 0.0455],
+        "position": [1.664, 0.714, -3.2225],
+        "rotation": [0, 0, 0],
+        "armorThickness": 20,
+        "parent": "hull",
+        "isTrack": "right"
+      },
+      {
+        "id": "turret-front",
+        "name": "Turret Front",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.655],
+        "position": [0, 0.531, 0.979],
+        "rotation": [0, -1.570796, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-left-cheek",
+        "name": "Turret Left Cheek",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.343097],
+        "position": [-0.777059, 0.531, 0.75713],
+        "rotation": [0, -2.455322, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-left-side",
+        "name": "Turret Left Side",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.566],
+        "position": [-0.961, 0.531, 0.009832],
+        "rotation": [0, -3.141593, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-left-bustle",
+        "name": "Turret Left Bustle",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.411622],
+        "position": [-0.854044, 0.531, -0.881391],
+        "rotation": [0, 2.854394, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-left-corner",
+        "name": "Turret Left Corner",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.140688],
+        "position": [-0.679921, 0.531, -1.307186],
+        "rotation": [0, 2.347549, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-rear",
+        "name": "Turret Rear",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.669],
+        "position": [0, 0.531, -1.371],
+        "rotation": [0, 1.570796, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-right-corner",
+        "name": "Turret Right Corner",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.140688],
+        "position": [0.679921, 0.531, -1.307186],
+        "rotation": [0, 0.794043, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-right-bustle",
+        "name": "Turret Right Bustle",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.411622],
+        "position": [0.854044, 0.531, -0.881391],
+        "rotation": [0, 0.287198, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-right-side",
+        "name": "Turret Right Side",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.566],
+        "position": [0.961, 0.531, 0.009832],
+        "rotation": [0, 0, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-right-cheek",
+        "name": "Turret Right Cheek",
+        "zone": "turret",
+        "halfExtents": [0.03, 0.447, 0.343097],
+        "position": [0.777059, 0.531, 0.75713],
+        "rotation": [0, -0.686271, 0.137876],
+        "armorThickness": 90,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-1",
+        "name": "Turret Ring 1",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [0.893, 0.06, 0],
+        "rotation": [0, 0, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-2",
+        "name": "Turret Ring 2",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [0.631446, 0.06, 0.631446],
+        "rotation": [0, -0.785398, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-3",
+        "name": "Turret Ring 3",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [0, 0.06, 0.893],
+        "rotation": [0, -1.570796, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-4",
+        "name": "Turret Ring 4",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [-0.631446, 0.06, 0.631446],
+        "rotation": [0, -2.356194, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-5",
+        "name": "Turret Ring 5",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [-0.893, 0.06, 0],
+        "rotation": [0, -3.141593, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-6",
+        "name": "Turret Ring 6",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [-0.631446, 0.06, -0.631446],
+        "rotation": [0, -3.926991, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-7",
+        "name": "Turret Ring 7",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [0, 0.06, -0.893],
+        "rotation": [0, -4.712389, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-ring-8",
+        "name": "Turret Ring 8",
+        "zone": "turret",
+        "halfExtents": [0.028, 0.071, 0.401],
+        "position": [0.631446, 0.06, -0.631446],
+        "rotation": [0, -5.497787, 0],
+        "armorThickness": 75,
+        "parent": "turret"
+      },
+      {
+        "id": "turret-roof",
+        "name": "Turret Roof",
+        "zone": "turret",
+        "halfExtents": [0.914, 0.016, 1.155],
+        "position": [0, 0.966, -0.189],
+        "rotation": [0, 0, 0],
+        "armorThickness": 30,
+        "parent": "turret"
+      },
+      {
+        "id": "mantlet-1",
+        "name": "Mantlet 1",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.072799, 0.516],
+        "position": [0, -0.285228, 0.175889],
+        "rotation": [1.067522, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-2",
+        "name": "Mantlet 2",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.077915, 0.516],
+        "position": [0, -0.220893, 0.241811],
+        "rotation": [0.555756, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-3",
+        "name": "Mantlet 3",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.080331, 0.516],
+        "position": [0, -0.123031, 0.283191],
+        "rotation": [0.251216, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-4",
+        "name": "Mantlet 4",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.094, 0.516],
+        "position": [0, 0, 0.297],
+        "rotation": [0, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-5",
+        "name": "Mantlet 5",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.080331, 0.516],
+        "position": [0, 0.123031, 0.283191],
+        "rotation": [-0.251216, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-6",
+        "name": "Mantlet 6",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.077915, 0.516],
+        "position": [0, 0.220893, 0.241811],
+        "rotation": [-0.555756, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      },
+      {
+        "id": "mantlet-7",
+        "name": "Mantlet 7",
+        "zone": "gun",
+        "halfExtents": [0.022, 0.072799, 0.516],
+        "position": [0, 0.285228, 0.175889],
+        "rotation": [-1.067522, -1.570796, 0],
+        "armorThickness": 90,
+        "parent": "gunGroup"
+      }
+    ]
+  }
+}
