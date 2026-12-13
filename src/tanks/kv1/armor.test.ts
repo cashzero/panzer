@@ -38,6 +38,8 @@ test('both KV-1 tracks have six animated road wheels and separate collision zone
     const nodes = side === 'left' ? model.slots.tracksLeft : model.slots.tracksRight;
     const track = prepareTrack(nodes)!;
     assert.equal(track.axles.filter(a => a.y - a.radius < 0.1).length, 6);
+    assert.equal(track.count, 88);
+    assert.ok(track.guideX !== undefined && Math.abs(track.guideX) < 1e-6);
     assert.ok(Math.abs(track.footprint.gauge - spec.mobility.trackWidth) < 1e-6);
     const sign = Math.sign(track.centerX);
     assert.equal(hit([sign * 8, 0.5, 0], [-sign, 0, 0]).plateInfo.isTrack, side);
@@ -47,6 +49,19 @@ test('both KV-1 tracks have six animated road wheels and separate collision zone
     }
     assert.equal(hit([sign * 8, 1.4, 0], [-sign, 0, 0]).plateInfo.zone, 'hull');
   }
+});
+
+test('the turret tail projects over the deck and the gap below it stays open', () => {
+  const shell = model.slots.turret.find(n => n.id === 'welded-turret');
+  assert.ok(shell?.type === 'polyhedron');
+  const rear = Math.min(...shell.vertices.map(v => v[2]));
+  const ledge = Math.min(...shell.vertices.filter(v => v[2] === rear).map(v => v[1]));
+  const z = turretOffset[2] + rear + 0.28;
+  const y = turretOffset[1] + ledge;
+  assert.equal(intersect([8, y - 0.07, z], [-1, 0, 0]), null);
+  assert.equal(hit([8, y + 0.09, z], [-1, 0, 0]).plateInfo.zone, 'turret');
+  const underside = hit([0, y - 0.07, z], [0, 1, 0]);
+  assert.ok(Math.abs(underside.worldPoint.y - y) < 0.005);
 });
 
 test('collision surfaces follow the stepped hull and rotating turret', () => {
