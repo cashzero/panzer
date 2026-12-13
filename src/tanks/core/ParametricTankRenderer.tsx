@@ -5,6 +5,7 @@ import { armorWeathering } from '../../rendering/surfaceWeathering';
 import { getTankModelHelper, type ModelHelperRenderContext } from './helpers';
 import { MergedSlot } from './MergedSlot';
 import { prepareTrack } from './runningGear';
+import { shoeColors, type TrackFinish } from './trackFinish';
 import type {
   ExtrudeNode,
   ExtrudeShapeDefinition,
@@ -63,7 +64,10 @@ function ExtrudedNodeMesh({node, material}: {node: ExtrudeNode; material: React.
   );
 }
 
-function PolyhedronNodeMesh({node, material}: {node: PolyhedronNode; material: React.ReactNode}) {
+export function PolyhedronNodeMesh({node, material, trackFinish}: {
+  node: PolyhedronNode; material: React.ReactNode; trackFinish?: TrackFinish;
+}) {
+  const finish = !node.smoothShading && /-track-shoes$|-guide-links$/.test(node.id) ? trackFinish : undefined;
   const geometry = useMemo(() => {
     const positions = node.smoothShading
       ? node.vertices.flat()
@@ -71,14 +75,15 @@ function PolyhedronNodeMesh({node, material}: {node: PolyhedronNode; material: R
     const bufferGeometry = new THREE.BufferGeometry();
     bufferGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     if (node.smoothShading) bufferGeometry.setIndex(node.faces.flat());
+    if (finish) bufferGeometry.setAttribute('color', shoeColors(node, finish));
     bufferGeometry.computeVertexNormals();
     bufferGeometry.computeBoundingSphere();
     return bufferGeometry;
-  }, [node.faces, node.vertices, node.smoothShading]);
+  }, [node, finish]);
 
   return (
     <mesh geometry={geometry} castShadow receiveShadow>
-      {material}
+      {finish ? <meshStandardMaterial vertexColors roughness={0.77} metalness={0.4} /> : material}
     </mesh>
   );
 }
@@ -120,9 +125,11 @@ function SlotRenderer({slot, nodes, geoProps, trackProps, gunProps}: SlotRendere
           ? <primitive object={trackProps.trackMat} attach="material" />
           : <meshStandardMaterial color={destroyed ? destroyedColor : '#555850'} roughness={0.84} metalness={0.45} />;
       case 'trackRubber':
-        return <meshStandardMaterial color={destroyed ? destroyedColor : '#161612'} roughness={0.96} metalness={0.02} />;
+        return <meshStandardMaterial color={destroyed ? destroyedColor : trackProps?.trackFinish?.rubber ?? '#161612'} roughness={0.96} metalness={0.02} />;
       case 'steel':
         return <meshStandardMaterial color={destroyed ? destroyedColor : '#4d4e48'} roughness={0.76} metalness={0.58} />;
+      case 'brass':
+        return <meshStandardMaterial color={destroyed ? destroyedColor : '#c39950'} roughness={0.44} metalness={0.55} />;
       case 'darkMetal':
         return <meshStandardMaterial color={destroyed ? destroyedColor : '#242621'} roughness={0.83} metalness={0.28} />;
       case 'grille':
@@ -205,7 +212,7 @@ function SlotRenderer({slot, nodes, geoProps, trackProps, gunProps}: SlotRendere
         return wrapNode(
           node,
           keyPrefix,
-          <PolyhedronNodeMesh node={node} material={resolveMaterial(node.materialRole, node.id, node.shade)} />,
+          <PolyhedronNodeMesh node={node} trackFinish={destroyed ? undefined : trackProps?.trackFinish} material={resolveMaterial(node.materialRole, node.id, node.shade)} />,
         );
       case 'extrude':
         return wrapNode(node, keyPrefix, <ExtrudedNodeMesh node={node} material={resolveMaterial(node.materialRole, node.id, node.shade)} />);
@@ -236,6 +243,7 @@ function SlotRenderer({slot, nodes, geoProps, trackProps, gunProps}: SlotRendere
       case 'helper': {
         const helper = getTankModelHelper(node.helper);
         const context: ModelHelperRenderContext = {
+          paintSeed: geoProps?.paintSeed,
           slot,
           renderNode,
           resolveMaterial: (role) => resolveMaterial(role, node.id),
@@ -265,16 +273,23 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
     const nodes = layout?.nodes ?? (props.isLeft ? model.slots.tracksLeft : model.slots.tracksRight);
     const slot = <SlotRenderer slot="tracks" nodes={nodes} trackProps={props} />;
     return props.merged
-      ? <MergedSlot rebuildKey={[props.isLeft, props.trackMat, props.destroyedColor, props.destroyed, props.travelRef, layout]}
+      ? <MergedSlot rebuildKey={[props.isLeft, props.trackMat, props.trackFinish, props.destroyedColor, props.destroyed, props.travelRef, layout]}
           track={layout && { layout, props }}>{slot}</MergedSlot>
       : slot;
   };
 
+  // Crew are top-level turret helpers. Keep their animated meshes out of
+  // the static batch in gameplay and the tank selection preview.
+  const isCrew = (n: ModelNode) => n.type === 'helper' && n.helper === 'detail.crew_member';
+  const crew = model.slots.turret.filter(isCrew);
+  const turret = crew.length ? model.slots.turret.filter(n => !isCrew(n)) : model.slots.turret;
   const TurretComponent: TankRenderer['TurretComponent'] = (props) => {
-    const slot = <SlotRenderer slot="turret" nodes={model.slots.turret} geoProps={props} />;
-    return props.merged
+    const slot = <SlotRenderer slot="turret" nodes={turret} geoProps={props} />;
+    const shell = props.merged
       ? <MergedSlot rebuildKey={[props.color, props.destroyedColor, props.destroyed]} camouflage={props.camouflage} paintSeed={props.paintSeed}>{slot}</MergedSlot>
       : slot;
+    if (!crew.length || props.destroyed) return shell;
+    return <>{shell}<SlotRenderer slot="turret" nodes={crew} geoProps={props} /></>;
   };
 
   const GunComponent: TankRenderer['GunComponent'] = (props) => {

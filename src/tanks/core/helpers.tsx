@@ -1,9 +1,11 @@
 import { Box } from '@react-three/drei';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { CrewMember } from './CrewMember';
 import type { ExtrudeShapeDefinition, ModelHelperId, ModelNode, TankMaterialRole, Vec3 } from './types';
 
 export interface ModelHelperRenderContext {
+  paintSeed?: number;
   slot: 'hull' | 'tracks' | 'turret' | 'gun';
   renderNode: (node: ModelNode, keyPrefix?: string) => React.ReactNode;
   resolveMaterial: (role?: TankMaterialRole) => React.ReactNode;
@@ -262,6 +264,17 @@ const defaultHelper: ModelHelperDefinition = {
 
 const implementedHelpers = new Map<ModelHelperId, ModelHelperDefinition>([
   [
+    'detail.crew_member',
+    {
+      id: 'detail.crew_member',
+      memoizesGeometry: true,
+      render: (params, context) => (
+        <CrewMember pose={params.pose === 'standing' || params.pose === 'leaning' ? params.pose : 'seated'}
+          phase={asNumber(params.phase, 0) + (context.paintSeed ?? 0)} />
+      ),
+    },
+  ],
+  [
     'turret.faceted_bustle',
     {
       id: 'turret.faceted_bustle',
@@ -375,6 +388,7 @@ export function getTankModelHelperIds(): ModelHelperId[] {
     'gun.linear_assembly',
     'detail.mirrored_accessories',
     'detail.crew_fittings',
+    'detail.crew_member',
     'detail.overlay_panels',
     'detail.wire_rack_box',
   ];

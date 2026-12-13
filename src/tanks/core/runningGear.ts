@@ -114,12 +114,14 @@ function createShoes(layout: Layout, props: TankTrackProps) {
   // One instanced mesh per belt. The pad, polished grouser and pin all move
   // together, including around a change of slope at either end of the run.
   const parts: MergeEntry[] = [];
-  function part(geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) {
+  function part(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation, x: number, y: number, z: number) {
     parts.push({ geometry, color: new THREE.Color(color), matrix: new THREE.Matrix4().makeTranslation(x, y, z) });
   }
-  part(new THREE.BoxGeometry(width + 0.018, 0.038, pitch * 0.87), '#54534c', 0, -0.008, 0);
-  part(new THREE.BoxGeometry(width, 0.011, pitch * 0.23), '#888579', 0, 0.016, -pitch * 0.12);
-  part(new THREE.CylinderGeometry(0.018, 0.018, width + 0.036, 8).rotateZ(Math.PI / 2), '#6f6c60', 0, -0.02, pitch * 0.45);
+  const finish = props.destroyed ? undefined : props.trackFinish;
+  const pad = finish ? new THREE.Color(finish.steel).lerp(new THREE.Color(finish.dust), 0.14) : '#54534c';
+  part(new THREE.BoxGeometry(width + 0.018, 0.038, pitch * 0.87), pad, 0, -0.008, 0);
+  part(new THREE.BoxGeometry(width, 0.011, pitch * 0.23), finish?.wear ?? '#888579', 0, 0.016, -pitch * 0.12);
+  part(new THREE.CylinderGeometry(0.018, 0.018, width + 0.036, 8).rotateZ(Math.PI / 2), finish?.dust ?? '#6f6c60', 0, -0.02, pitch * 0.45);
   if (guideX !== undefined) {
     const guide = new THREE.BoxGeometry(0.04, 0.145, pitch * 0.58);
     const v = guide.attributes.position;
@@ -127,7 +129,7 @@ function createShoes(layout: Layout, props: TankTrackProps) {
       if (v.getY(i) < 0) v.setZ(i, v.getZ(i) * 0.38);
     }
     guide.computeVertexNormals();
-    part(guide, '#53544c', guideX, -0.101, 0);
+    part(guide, finish?.steel ?? '#53544c', guideX, -0.101, 0);
   }
   const geometry = mergeStaticEntries(parts, true)!;
   parts.forEach(p => p.geometry.dispose());

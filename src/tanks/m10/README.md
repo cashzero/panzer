@@ -22,7 +22,18 @@ the belt is routed on tangents around the wheels, sprocket and idler, and the
 cleats plus the guide horns visible under the upper run are batched into one
 polyhedron per side. The turret shell is a single polyhedron lofted through
 bottom, knee and top rings, hollow for the open fighting compartment and solid
-through the counterweight; the turret race top is the visible floor.
+through the counterweight. A circular opening in the deck exposes a recessed
+checker plate floor fixed to the hull. Three seats, rear racks, a small panel
+and stowage turn with the turret. The central cover follows elevation.
+The [AMPS model photos](https://www.amps-armor.org/SiteReviews/ShowReview.aspx?id=3333)
+informed the colours and layering. Interior placement is approximate.
+
+Pass 5 adds three visual crew members. Each `detail.crew_member` is a direct
+child of the turret slot, positioned at the hips. The editor and gameplay
+renderer share the same helper. The two seated figures and one standing figure
+follow the turret and suspension. They have no gameplay hitboxes. Pass 6
+recesses the floor into the lower hull and hangs the seats below the ledge.
+`crew.test.ts` checks that all three helmets stay below the side rim.
 
 Key dimensions: 5.96 m hull with fenders, 6.83 m with gun forward, 3.05 m wide,
 2.529 m across the tracks (83 in tread, 421 mm track), 508 mm road wheels,
@@ -36,12 +47,12 @@ Key dimensions: 5.96 m hull with fenders, 6.83 m with gun forward, 3.05 m wide,
   The catalog summary reports the glacis (38), upper side (19), rear (19) and
   gun shield (57). Combat physics applies impact angles separately.
 - The turret has **no roof plate**: plunging fire that enters the open top hits
-  the walls or the 13 mm hull roof below. `armor.test.ts` checks this together
-  with frontal/side/rear/track coverage and hitbox-to-surface distances.
+  the walls or the 13 mm hull roof below. The visual recess leaves the original
+  gameplay plane at deck height. `armor.test.ts` checks both heights separately.
 - 3-inch M7: the M79 AP and M62 APC use the same projectiles and 792 m/s as the
   76 mm M1, so their damage values and 30 degree penetration points match the
-  M4A2(76); HE M42A1 is 853 m/s. Elevation −10° to +30° (OnWar). Hand traverse
-  0.078 rad/s (about 80 s per revolution, as documented for the M10).
+  M4A2(76); HE M42A1 is 853 m/s. Elevation −10° to +30° (OnWar). The game uses
+  0.052 rad/s for traverse.
 - 375 hp / 29.6 t; acceleration uses the Sherman's hp/t ratio. Health, reload
   and speed are game-balance values chosen alongside the existing tanks.
 

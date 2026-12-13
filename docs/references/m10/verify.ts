@@ -155,7 +155,7 @@ for (const id of ['rear-exhaust-deflector', 'rear-tow-pintle', 'left-rear-tow-sh
 
 // Gameplay data documented in README.md.
 assert.deepEqual(tank.durability, {health: 240, trackHealth: 150, armorSummary: {front: 38, side: 19, rear: 19, turret: 57}});
-assert.deepEqual(tank.traverse, {turretSpeed: 0.078, gunSpeed: 0.1, maxElevationDeg: 30, maxDepressionDeg: 10});
+assert.deepEqual(tank.traverse, {turretSpeed: 0.052, gunSpeed: 0.1, maxElevationDeg: 30, maxDepressionDeg: 10});
 assert.equal(tank.weapons.caliber, 76);
 assert.deepEqual(tank.weapons.ammo.AP.historicalPenetration?.points.map(p => p.penetration), [109, 100, 88, 77]);
 assert.equal(tank.mobility.trackWidth, 2.529);

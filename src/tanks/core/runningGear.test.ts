@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as THREE from 'three';
 import { bindWheels, createRunningGear, prepareTrack } from './runningGear';
+import { shoeColors, trackAppearance } from './trackFinish';
+import { mergeStaticEntries } from '../../rendering/staticMerge';
 import type { TankModelSpec, TankTrackProps } from './types';
 
 const tanks = new URL('../', import.meta.url);
@@ -38,6 +40,50 @@ test('each model has matching loops, ground contact and wheel mounts on both sid
       checked = true;
     }
     assert.ok(checked, dir.name);
+  }
+});
+
+test('US track colours survive batching and follow moving links on both sides', () => {
+  const tracks = trackAppearance('USA');
+  assert.equal(tracks.trackMat.color.getHexString(), '35342e');
+  assert.equal(tracks.trackFinish?.rubber, '#1c1c19');
+  for (const id of ['sherman', 'sherman_a2_76', 'm4a1', 'm4a3e2', 'm10']) {
+    const {tracksLeft, tracksRight} = model(id).slots;
+    for (const nodes of [tracksLeft, tracksRight]) {
+      const batch = nodes.find(node => node.id.endsWith('-track-shoes'));
+      assert.ok(batch?.type === 'polyhedron' && !batch.smoothShading, id);
+      const colors = shoeColors(batch, tracks.trackFinish!);
+      assert.equal(colors.count, batch.faces.length * 3);
+      assert.ok(new Set(colors.array).size > 12, 'Wear and dust vary across the links');
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(batch.faces.flatMap(face => face.flatMap(i => batch.vertices[i])), 3));
+      geometry.setAttribute('color', colors);
+      const merged = mergeStaticEntries([{geometry, matrix: new THREE.Matrix4(), vertexColors: true}], true)!;
+      assert.deepEqual(merged.attributes.color.array, colors.array);
+      merged.dispose();
+      geometry.dispose();
+
+      const group = new THREE.Group();
+      const gear = createRunningGear(group, {
+        layout: prepareTrack(nodes)!,
+        props: {...tracks, isLeft: nodes === tracksLeft, destroyed: false, destroyedColor: '#555'},
+      });
+      const shoes = group.getObjectByName('track-shoes') as THREE.InstancedMesh;
+      const attr = shoes.geometry.getAttribute('color');
+      const palette = new Set(Array.from({length: attr.count}, (_, i) => new THREE.Color().fromBufferAttribute(attr, i).getHexString()));
+      assert.ok(palette.has('77746a') && palette.has('67563f'), id);
+      gear.dispose();
+    }
+  }
+  tracks.trackMat.dispose();
+});
+
+test('other nations and damaged tracks retain their assigned colours', () => {
+  for (const [nation, damage] of [['Germany'], ['Soviet Union'], ['USA', '#5a1a1a'], ['USA', '#2a2622']]) {
+    const tracks = trackAppearance(nation, '#24251f', damage);
+    assert.equal(tracks.trackFinish, undefined);
+    assert.equal('#' + tracks.trackMat.color.getHexString(), damage ?? '#24251f');
+    tracks.trackMat.dispose();
   }
 });
 

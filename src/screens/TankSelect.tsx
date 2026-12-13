@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, Suspense } from 'react';
+import { useState, useRef, useMemo, useCallback, Suspense } from 'react';
+import { trackAppearance } from '../tanks/core/trackFinish';
 import { Canvas, useFrame, ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -135,8 +136,8 @@ export function TankPreview({
   const paint = { camouflage: scheme, paintSeed: camouflageSeed(def.id), merged: true };
   const geoProps = { color: scheme.base, destroyedColor: '#555', destroyed: false, ...paint };
   const gunProps = { color: scheme.base, destroyedColor: '#555', destroyed: false, ...paint };
-  const trackMat = useRef(new THREE.MeshStandardMaterial({ color: '#4b4d46', roughness: 0.84, metalness: 0.42 })).current;
-  const trackProps = { trackMat, destroyedColor: '#555', destroyed: false };
+  const tracks = useMemo(() => trackAppearance(def.nationality), [def.nationality]);
+  const trackProps = { ...tracks, destroyedColor: '#555', destroyed: false };
 
   const hullPlates = def.plates.filter((p) => p.parent === 'hull');
   const turretPlates = def.plates.filter((p) => p.parent === 'turret');

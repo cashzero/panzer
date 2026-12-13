@@ -137,10 +137,44 @@ test('side, rear and turret hits follow the sloped plates', () => {
   for (const x of range(-0.5, 0.5, 0.1)) for (const y of range(1.95, 2.5, 0.05)) expectPlate(`counterweight ${x.toFixed(1)},${y.toFixed(2)}`, [x, y, -10], [0, 0, 1], 25, 'turret');
 });
 
-test('plunging hits pass through the open top onto the hull roof', () => {
+test('open top keeps the hull roof gameplay plane above the recessed visual floor', () => {
   for (const [x, z] of [[0, 0.2], [0.4, -0.3], [-0.4, 0.6]]) {
-    const hit = expectPlate(`open top ${x},${z}`, [x, 10, z], [0, -1, 0], 13, 'hull');
-    assert.equal(hit.plateInfo.name, 'Hull Roof');
+    const {armour, surface} = shoot([x, 10, z], [0, -1, 0]);
+    assert.ok(armour && surface);
+    assert.equal(armour.plateInfo.name, 'Hull Roof');
+    assert.equal(armour.plateInfo.zone, 'hull');
+    assert.equal(armour.plateInfo.armorThickness, 13);
+    assert.ok(Math.abs(armour.distance - (10 - 1.793)) < 1e-4);
+    assert.ok(Math.abs(surface.point.y - 0.68) < 1e-4, 'The deck opening must reach the recessed floor');
+  }
+});
+
+test('the rotating ledge leaves the floor visible and the surrounding deck intact', () => {
+  const material = new THREE.MeshBasicMaterial({side: THREE.DoubleSide});
+  const ledge = new THREE.Group();
+  ledge.position.fromArray(spec.mounts.turretOffset);
+  for (const id of ['turret-race', 'crew-ledge', 'crew-ledge-lip', 'crew-ledge-trim']) {
+    const node = model.slots.turret.find(n => n.id === id);
+    assert.ok(node?.type === 'extrude' && node.shape.holes?.length === 1);
+    ledge.add(nodeMesh(node, material));
+  }
+  const roof = model.slots.hull.find(n => n.id === 'm10-welded-upper-hull');
+  assert.ok(roof);
+  const hull = nodeMesh(roof, material);
+  for (const yaw of [0, 0.7, Math.PI / 2]) {
+    ledge.rotation.y = yaw;
+    ledge.updateMatrixWorld(true);
+    for (let i = 0; i < 32; i++) {
+      const a = i * Math.PI / 16;
+      const sample = (r: number) => raycaster.set(
+        new THREE.Vector3(r * Math.cos(a), 3, ledge.position.z + r * Math.sin(a)), new THREE.Vector3(0, -1, 0));
+      sample(0.71);
+      assert.equal(raycaster.intersectObject(ledge).length, 0);
+      assert.ok(Math.abs(raycaster.intersectObject(hull)[0].point.y - 0.68) < 1e-4);
+      sample(0.88);
+      assert.ok(raycaster.intersectObject(ledge).length > 0);
+      assert.ok(Math.abs(raycaster.intersectObject(hull)[0].point.y - 1.793) < 1e-4);
+    }
   }
 });
 

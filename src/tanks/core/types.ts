@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { ArmorPlate } from '../../armorModel';
 import type { CamouflageScheme } from './camouflage';
+import type { TrackFinish } from './trackFinish';
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -29,6 +30,7 @@ export type TankMaterialRole =
   | 'track'
   | 'trackRubber'
   | 'steel'
+  | 'brass'
   | 'lamp'
   | 'mantlet'
   | 'barrel'
@@ -45,6 +47,7 @@ export type ModelHelperId =
   | 'gun.linear_assembly'
   | 'detail.mirrored_accessories'
   | 'detail.crew_fittings'
+  | 'detail.crew_member'
   | 'detail.overlay_panels'
   | 'detail.wire_rack_box';
 
@@ -63,6 +66,7 @@ export interface TankGeometryProps {
 export interface TankTrackProps {
   isLeft: boolean;
   trackMat: THREE.Material;
+  trackFinish?: TrackFinish;
   /** Apply signed belt travel in metres to the near battlefield model. */
   travelRef?: React.RefObject<((distance: number) => void) | null>;
   destroyedColor: string;

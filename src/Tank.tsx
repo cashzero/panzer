@@ -9,14 +9,11 @@ import { sampleGroundSurface, type GroundSurfaceKind } from './groundSurface';
 import { estimateTrackFootprint } from './rendering/TrackMarks';
 import { sampleRecoil } from './rendering/recoil';
 import { camouflageSeed, getCamouflageScheme } from './tanks/core/camouflage';
+import { trackAppearance } from './tanks/core/trackFinish';
 
-function trackMaterial(destroyed: boolean, broken: boolean) {
+function trackMaterial(nationality: string, destroyed: boolean, broken: boolean) {
   const colors = GAME_CONFIG.tank.colors;
-  return new THREE.MeshStandardMaterial({
-    color: destroyed ? colors.destroyed : broken ? '#5a1a1a' : colors.trackDark,
-    roughness: 0.84,
-    metalness: 0.42,
-  });
+  return trackAppearance(nationality, colors.trackDark, destroyed ? colors.destroyed : broken ? '#5a1a1a' : undefined);
 }
 
 interface TankProps {
@@ -65,8 +62,8 @@ export function Tank({ id, tankType, visible = true }: TankProps) {
     return tank?.trackDestroyed ?? { left: false, right: false };
   }));
 
-  const leftTrackMat = useMemo(() => trackMaterial(destroyed, trackDestroyed.left), [destroyed, trackDestroyed.left]);
-  const rightTrackMat = useMemo(() => trackMaterial(destroyed, trackDestroyed.right), [destroyed, trackDestroyed.right]);
+  const leftTrack = useMemo(() => trackMaterial(def.nationality, destroyed, trackDestroyed.left), [def.nationality, destroyed, trackDestroyed.left]);
+  const rightTrack = useMemo(() => trackMaterial(def.nationality, destroyed, trackDestroyed.right), [def.nationality, destroyed, trackDestroyed.right]);
 
   const { HullComponent, TracksComponent, TurretComponent, GunComponent } = def;
 
@@ -170,8 +167,8 @@ export function Tank({ id, tankType, visible = true }: TankProps) {
   return (
     <group ref={groupRef} name={`tank-${id}`} visible={visible}>
       <group ref={tracksRef} name="tracks">
-        <TracksComponent isLeft={true} travelRef={leftTravel} trackMat={leftTrackMat} destroyedColor={destroyedColor} destroyed={destroyed || trackDestroyed.left} merged />
-        <TracksComponent isLeft={false} travelRef={rightTravel} trackMat={rightTrackMat} destroyedColor={destroyedColor} destroyed={destroyed || trackDestroyed.right} merged />
+        <TracksComponent isLeft={true} travelRef={leftTravel} {...leftTrack} destroyedColor={destroyedColor} destroyed={destroyed || trackDestroyed.left} merged />
+        <TracksComponent isLeft={false} travelRef={rightTravel} {...rightTrack} destroyedColor={destroyedColor} destroyed={destroyed || trackDestroyed.right} merged />
       </group>
 
       <group ref={suspensionRef} name="suspension">

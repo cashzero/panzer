@@ -3,6 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {Canvas} from '@react-three/fiber';
 import * as THREE from 'three';
+import {trackAppearance} from '../../../src/tanks/core/trackFinish';
 import {createParametricRenderer} from '../../../src/tanks/core/ParametricTankRenderer';
 import type {TankModelSpec} from '../../../src/tanks/core/types';
 import model from '../../../src/tanks/sherman_a2_76/model.json';
@@ -17,13 +18,13 @@ const {HullComponent, TracksComponent, TurretComponent, GunComponent} = renderer
 const query = new URLSearchParams(location.search);
 const mode = query.get('mode') ?? 'overlay';
 const props = {color: mode === 'perspective' ? tank.appearance.baseColor : '#668c9b', destroyed: query.has('destroyed'), destroyedColor: '#555'};
-const trackMat = new THREE.MeshStandardMaterial({color: '#687b83', roughness: .9});
+const tracks = trackAppearance(tank.meta.nationality, undefined, props.destroyed ? props.destroyedColor : undefined);
 const elevation = THREE.MathUtils.degToRad(Number(query.get('elevation') ?? 0));
 const traverse = THREE.MathUtils.degToRad(Number(query.get('traverse') ?? 0));
 function Tank() {
   return <group><HullComponent {...props}/>
-    <TracksComponent {...props} isLeft trackMat={trackMat}/>
-    <TracksComponent {...props} isLeft={false} trackMat={trackMat}/>
+    <TracksComponent {...props} isLeft {...tracks}/>
+    <TracksComponent {...props} isLeft={false} {...tracks}/>
     <group position={tank.mounts.turretOffset as [number, number, number]} rotation={[0, traverse, 0]}>
       <TurretComponent {...props}/>
       <group position={tank.mounts.gunPivotOffset as [number, number, number]} rotation={[-elevation, 0, 0]}><GunComponent {...props}/></group>

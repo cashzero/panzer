@@ -7,6 +7,7 @@ import React, {useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Canvas, useThree} from '@react-three/fiber';
 import * as THREE from 'three';
+import {trackAppearance} from '../../src/tanks/core/trackFinish';
 import {getAllTankDefs, getTankDef} from '../../src/tanks/registry';
 
 const query = new URLSearchParams(location.search);
@@ -14,7 +15,7 @@ const tankId = query.get('tank') ?? getAllTankDefs()[0].id;
 const far = query.has('far');
 const destroyed = query.has('destroyed');
 const def = getTankDef(tankId);
-const trackMat = new THREE.MeshStandardMaterial({color: '#b7b4a9', roughness: 0.84, metalness: 0.42});
+const tracks = trackAppearance(def.nationality, '#b7b4a9', destroyed && def.nationality === 'USA' ? '#3a3632' : undefined);
 const vec3 = (v: number[]) => v as [number, number, number];
 
 function Tank({merged}: {merged: boolean}) {
@@ -22,8 +23,8 @@ function Tank({merged}: {merged: boolean}) {
   const props = {color: def.color, destroyedColor: '#3a3632', destroyed, merged};
   return <group>
     <HullComponent {...props}/>
-    <TracksComponent {...props} isLeft trackMat={trackMat}/>
-    <TracksComponent {...props} isLeft={false} trackMat={trackMat}/>
+    <TracksComponent {...props} isLeft {...tracks}/>
+    <TracksComponent {...props} isLeft={false} {...tracks}/>
     <group position={vec3(def.turretOffset)} rotation={[0, 0.5, 0]}>
       <TurretComponent {...props}/>
       <group position={vec3(def.gunPivotOffset)} rotation={[-0.08, 0, 0]}><GunComponent {...props}/></group>

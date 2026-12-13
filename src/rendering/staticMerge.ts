@@ -7,6 +7,7 @@ export interface MergeEntry {
   matrix: THREE.Matrix4;
   /** Optional per-entry colour baked into a `color` vertex attribute. */
   color?: THREE.Color;
+  vertexColors?: boolean;
 }
 
 const _normalMatrix = new THREE.Matrix3();
@@ -19,7 +20,7 @@ const _normalMatrix = new THREE.Matrix3();
  */
 export function mergeStaticEntries(entries: MergeEntry[], withColor: boolean): THREE.BufferGeometry | null {
   const prepared: THREE.BufferGeometry[] = [];
-  for (const { geometry, matrix, color } of entries) {
+  for (const { geometry, matrix, color, vertexColors } of entries) {
     const source = geometry.attributes.position;
     if (!source || source.count === 0) continue;
     const out = new THREE.BufferGeometry();
@@ -46,7 +47,12 @@ export function mergeStaticEntries(entries: MergeEntry[], withColor: boolean): T
     if (withColor) {
       const colors = new Float32Array(count * 3);
       const c = color ?? new THREE.Color(1, 1, 1);
-      for (let i = 0; i < count; i++) { colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b; }
+      const tint = vertexColors && geometry.attributes.color;
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = c.r * (tint ? tint.getX(i) : 1);
+        colors[i * 3 + 1] = c.g * (tint ? tint.getY(i) : 1);
+        colors[i * 3 + 2] = c.b * (tint ? tint.getZ(i) : 1);
+      }
       out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
 

@@ -2,11 +2,12 @@ import { Cylinder, RoundedBox, Sphere } from '@react-three/drei';
 import { useMemo } from 'react';
 import * as THREE from 'three';
 import { getTankModelHelper, type ModelHelperRenderContext } from '../../tanks/core/helpers';
+import { PolyhedronNodeMesh } from '../../tanks/core/ParametricTankRenderer';
+import { trackAppearance } from '../../tanks/core/trackFinish';
 import type {
   ExtrudeNode,
   ExtrudeShapeDefinition,
   ModelNode,
-  PolyhedronNode,
   TankArmorPlateSpec,
   TankMaterialRole,
   TankModelSpec,
@@ -75,26 +76,6 @@ function ExtrudedNodeMesh({node, material}: {node: ExtrudeNode; material: React.
   return (
     <mesh castShadow receiveShadow>
       <extrudeGeometry args={geometryArgs} />
-      {material}
-    </mesh>
-  );
-}
-
-function PolyhedronNodeMesh({node, material}: {node: PolyhedronNode; material: React.ReactNode}) {
-  const geometry = useMemo(() => {
-    const positions = node.smoothShading
-      ? node.vertices.flat()
-      : node.faces.flatMap((face) => face.flatMap((vertexIndex) => node.vertices[vertexIndex]));
-    const bufferGeometry = new THREE.BufferGeometry();
-    bufferGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    if (node.smoothShading) bufferGeometry.setIndex(node.faces.flat());
-    bufferGeometry.computeVertexNormals();
-    bufferGeometry.computeBoundingSphere();
-    return bufferGeometry;
-  }, [node.faces, node.vertices, node.smoothShading]);
-
-  return (
-    <mesh geometry={geometry} castShadow receiveShadow>
       {material}
     </mesh>
   );
@@ -175,18 +156,20 @@ function ArmorPlateMesh({
 function resolveMaterial(
   slot: SlotKind,
   baseColor: string,
-  trackMat: THREE.Material,
+  tracks: ReturnType<typeof trackAppearance>,
   requestedRole?: TankMaterialRole,
 ) {
   const role = requestedRole ?? (slot === 'tracks' ? 'track' : slot === 'gun' ? 'barrel' : 'hullPrimary');
 
   switch (role) {
     case 'track':
-      return <primitive object={trackMat} attach="material" />;
+      return <primitive object={tracks.trackMat} attach="material" />;
     case 'trackRubber':
-      return <meshStandardMaterial color="#161612" roughness={0.96} metalness={0.02} />;
+      return <meshStandardMaterial color={tracks.trackFinish?.rubber ?? '#161612'} roughness={0.96} metalness={0.02} />;
     case 'steel':
       return <meshStandardMaterial color="#4d4e48" roughness={0.76} metalness={0.58} />;
+    case 'brass':
+      return <meshStandardMaterial color="#c39950" roughness={0.44} metalness={0.55} />;
     case 'darkMetal':
       return <meshStandardMaterial color="#242621" roughness={0.83} metalness={0.28} />;
     case 'grille':
@@ -225,8 +208,8 @@ export function EditorTankScene({
   registerPlateObject,
 }: EditorTankSceneProps) {
   const trackMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({color: '#4b4d46', roughness: 0.84, metalness: 0.42}),
-    [],
+    () => trackAppearance(spec.meta.nationality),
+    [spec.meta.nationality],
   );
 
   const renderSlotNodes = (slot: ModelSlot, nodes: ModelNode[]) => {
@@ -286,6 +269,7 @@ export function EditorTankScene({
           return wrapNode(
             <PolyhedronNodeMesh
               node={node}
+              trackFinish={slotKind === 'tracks' ? trackMaterial.trackFinish : undefined}
               material={resolveMaterial(slotKind, spec.appearance.baseColor, trackMaterial, node.materialRole)}
             />,
           );

@@ -141,10 +141,11 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
     bucket.castShadow ||= mesh.castShadow;
     bucket.receiveShadow ||= mesh.receiveShadow;
     const color = bucket.bakeColor ? (mesh.material as THREE.MeshStandardMaterial).color.clone() : undefined;
+    const vertexColors = mesh.material.vertexColors;
     const meshToSlot = new THREE.Matrix4().multiplyMatrices(toSlot, mesh.matrixWorld);
     const add = (matrix: THREE.Matrix4) => {
       const bone = track?.layout.boneIndex.get(mesh.parent?.userData.partId);
-      const entry = { geometry: mesh.geometry, matrix, color, bone };
+      const entry = { geometry: mesh.geometry, matrix, color, bone, vertexColors };
       const radius = partRadius(mesh.geometry, matrix);
       const coat = bucket.zimmerit && takesZimmerit(mesh, source, radius) ? 1 : 0;
       bucket.near.push(entry);

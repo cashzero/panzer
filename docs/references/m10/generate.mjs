@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const LATEST_PASS = 3;
+const LATEST_PASS = 6;
 const out = process.argv[2] ?? 'src/tanks/m10';
 const PASS = Number(process.argv[3] ?? LATEST_PASS);
 if (!Number.isInteger(PASS) || PASS < 0 || PASS > LATEST_PASS) throw Error(`Pass must be 0..${LATEST_PASS}`);
@@ -220,6 +220,53 @@ const glacisZ = y => H.roofFrontZ + (H.roofY - y) / H.glacisTan;
 const rearPlateZ = y => H.roofRearZ - (H.roofY - y) * rearUpperSlope;
 const sideX = y => H.roofHalf + (H.roofY - y) * sideSlope;
 
+// Pass 4: the stationary recessed floor and rotating ledge share a circular
+// opening. Leave a little radial clearance between their polygonal edges.
+// Pass 6 lowers the entire crew compartment into the tub. Keep the figures
+// full size and preserve the contact between boots, cushions and the floor.
+const crewDrop = PASS >= 6 ? 0.57 : 0;
+const well = {radius: 0.81, floor: 1.25 - crewDrop, segments: 48};
+const horizontal = [-HALF_PI, 0, 0];
+function recessedDeck(m, corners) {
+  const [cx, , cz] = P.turret.offset;
+  const rim = circle(well.radius, well.segments, Math.PI / 4);
+  const ring = y => rim.map(([x, z]) => m.vertex([cx + x, y, cz + z]));
+  const top = ring(H.roofY), bottom = ring(well.floor);
+  // Four roof polygons, one per edge, each returning along a quarter arc.
+  const quarter = well.segments / 4;
+  corners.forEach((corner, i) => {
+    const arc = Array.from({length: quarter + 1}, (_, k) => top[((i + 1) * quarter - k) % top.length]);
+    m.polygon([corner, corners[(i + 1) % 4], ...arc], [0, 1, 0]);
+  });
+  rim.forEach(([x, z], i) => {
+    const j = (i + 1) % rim.length;
+    m.quad(top[i], top[j], bottom[j], bottom[i], [-x, 0, -z]);
+  });
+  m.polygon(bottom, [0, 1, 0]);
+}
+
+function crewWell() {
+  const [x, , z] = P.turret.offset;
+  const tread = new Mesh();
+  // Short alternating ridges batched into one low-poly checker plate.
+  for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
+    const cx = i * 0.105, cz = j * 0.105;
+    if (Math.hypot(cx, cz) > 0.68) continue;
+    const d = (i + j) % 2 ? 1 : -1;
+    const tip = tread.vertex([cx, 0.012, cz]);
+    const base = [[0.034, 0.034], [-0.012, 0.012], [-0.034, -0.034], [0.012, -0.012]]
+      .map(([u, v]) => tread.vertex([cx + u, 0, cz + d * v]));
+    base.forEach((a, k) => tread.tri(a, base[(k + 1) % 4], tip, [0, 1, 0]));
+  }
+  return group('crew-well', [x, well.floor, z], [
+    extrude('well-lining', circle(well.radius, well.segments), H.roofY - well.floor, [0, 0, 0], horizontal, 'darkMetal', [circle(0.78, well.segments)]),
+    cyl('floor-inset', 0.78, 0.78, 0.012, [0, 0.006, 0], undefined, 'accessory', well.segments),
+    {...tread.node('floor-tread', 'steel'), position: [0, 0.012, 0]},
+    ...[-1, 1].map(s => box(s < 0 ? 'left-floor-edge' : 'right-floor-edge',
+      [0.025, 0.03, 1.04], [s * 0.53, 0.022, 0], 'darkMetal')),
+  ]);
+}
+
 function upperHull() {
   // Cross-section, counter-clockwise when seen from the front (+X right, +Y up).
   const half = [
@@ -236,6 +283,12 @@ function upperHull() {
   const n = section.length;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, [x0, y0] = section[i], [x1, y1] = section[j];
+    // Omit the shared internal face where the upper hull meets the open tub.
+    if (PASS >= 6 && i === half.length - 1) continue;
+    if (PASS >= 4 && j === 0) {
+      recessedDeck(m, [front[i], front[j], rear[j], rear[i]]);
+      continue;
+    }
     m.quad(front[i], front[j], rear[j], rear[i], [y1 - y0, -(x1 - x0), 0]);
   }
   const at = pred => section.map((p, i) => (pred(p) ? i : -1)).filter(i => i >= 0);
@@ -360,11 +413,26 @@ function hullDetails() {
   return nodes;
 }
 
+function lowerTub() {
+  const id = 'm4a2-lower-hull-tub';
+  const profile = [[H.tubFrontZ, H.tubBottomY], [H.tubRearBottomZ, H.tubBottomY], [H.tubRearTopZ, H.floorY], [H.tubFrontZ, H.floorY]];
+  if (PASS < 6) return extrude(id, zyOutline(profile), H.tubHalf * 2, [-H.tubHalf, 0, 0], ALONG_X);
+  // Preserve the five external faces without a lid across the crew's legs.
+  const m = new Mesh();
+  const [l, r] = [-H.tubHalf, H.tubHalf].map(x => profile.map(([z, y]) => m.vertex([x, y, z])));
+  m.quad(...l, [-1, 0, 0]);
+  m.quad(...r, [1, 0, 0]);
+  m.quad(l[0], r[0], r[1], l[1], [0, -1, 0]);
+  m.quad(l[1], r[1], r[2], l[2], [0, 0, -1]);
+  m.quad(l[3], r[3], r[0], l[0], [0, 0, 1]);
+  return m.node(id);
+}
+
 function hullSlot() {
   return [
-    extrude('m4a2-lower-hull-tub', zyOutline([[H.tubFrontZ, H.tubBottomY], [H.tubRearBottomZ, H.tubBottomY], [H.tubRearTopZ, H.floorY], [H.tubFrontZ, H.floorY]]),
-      H.tubHalf * 2, [-H.tubHalf, 0, 0], ALONG_X),
+    lowerTub(),
     upperHull(),
+    ...(PASS >= 4 ? [crewWell()] : []),
     ...hullDetails(),
   ];
 }
@@ -537,13 +605,109 @@ function wallPoint(levels, lower, edge, tEdge, tUp) {
   return {p, n};
 }
 
+// Give repeated subassemblies unique editor and measurement keys.
+function nameChildren(node) {
+  const children = node.children ?? (node.child ? [node.child] : []);
+  for (const child of children) {
+    child.id = node.id + '-' + child.id;
+    nameChildren(child);
+  }
+  return node;
+}
+
+function turretInterior(bottom) {
+  const annulus = (id, outer, inner, y, depth, role) =>
+    extrude(id, circle(outer, well.segments), depth, [0, y, 0], horizontal, role, [circle(inner, well.segments)]);
+  const ledge = offsetRing(bottom, TU.wall / 2, TU.innerApexZ).map(([x, , z]) => [x, -z]);
+  const nodes = [
+    annulus('turret-race', 0.95, 0.76, -0.007, 0.085, 'darkMetal'),
+    {...extrude('crew-ledge', ledge, 0.042, [0, TU.bottom.y, 0], horizontal, 'hullPrimary', [circle(0.76, well.segments)]), shade: 0.57},
+    annulus('crew-ledge-lip', 0.825, 0.755, 0.12, 0.035, 'steel'),
+    annulus('crew-ledge-trim', 0.849, 0.828, 0.12, 0.014, 'darkMetal'),
+  ];
+
+  // The two shelves follow the V of the back wall. The warm stripes remain
+  // legible in a distant overhead view, even with dark camouflage.
+  for (const [side, s] of [['left', -1], ['right', 1]]) {
+    const shelf = [
+      box('back', [0.79, 0.5, 0.04], [0, 0.245, -0.079], 'accessory'),
+      box('tray', [0.79, 0.04, 0.2], [0, 0.06, 0]),
+      {id: 'stowed-tubes', type: 'repeat', count: 3, step: [0, 0.121, 0],
+        child: group('tube', [0, 0.144, 0.012], [
+          cyl('gold-band', 0.052, 0.052, 0.44, [-s * 0.144, 0, 0], AXIS_X, 'brass'),
+          cyl('end', 0.059, 0.059, 0.018, [-s * 0.365, 0, 0], AXIS_X, 'brass'),
+          cyl('sleeve', 0.046, 0.046, 0.286, [s * 0.217, 0, 0], AXIS_X, 'steel'),
+        ])},
+      ...[-1, 1].map(k => box(k < 0 ? 'strap-a' : 'strap-b', [0.044, 0.46, 0.177], [k * 0.25, 0.259, 0], 'darkMetal')),
+    ];
+    nodes.push({...group(side + '-rear-rack', [s * 0.421, 0.12, -0.78], shelf), rotation: [0, -s * 0.256, 0]});
+  }
+
+  // A seat's local +Z faces the centre. Each arm reaches out to the ledge.
+  const seats = PASS >= 5
+    ? [['left', 1.75, 0.045], ['right', -1.24, 0.055], ['rear', PASS >= 6 ? 0.54 : -0.54, 0.15]]
+    : [['left', 2.05, 0.165], ['right', -1.52, 0.19], ['rear', 0.69, 0.255]];
+  for (const [name, angle, height] of seats) {
+    const y = height - crewDrop;
+    const seatZ = PASS >= 5 && name === 'left' ? -0.511 : -0.558;
+    nodes.push({...group(name + '-crew-seat', [0, 0, 0], [
+      ...(PASS >= 6 ? [box('hanger', [0.092, 0.035, 0.109], [0, 0.12, -0.767], 'steel')] : []),
+      box('post', [0.092, Math.abs(y), 0.07], [0, 0.12 + y / 2, PASS >= 6 ? -0.732 : -0.787], 'steel'),
+      box('arm', [0.076, 0.046, 0.282], [0, 0.12 + y, PASS >= 6 ? -0.621 : -0.682], 'hullPrimary'),
+      cyl('pan', 0.166, 0.142, 0.047, [0, 0.16 + y, seatZ], undefined, 'steel'),
+      cyl('pad', 0.145, 0.159, 0.039, [0, 0.20 + y, seatZ], undefined, 'darkMetal'),
+      {...cyl('cushion', 0.13, 0.143, 0.016, [0, 0.226 + y, seatZ]), shade: 0.63},
+    ]), rotation: [0, angle, 0]});
+  }
+  nodes.push(
+    {...group('side-stowage', [-0.765, 0.12, -0.299], [
+      box('chest', [0.211, 0.29, 0.447], [0, 0.145, 0], 'accessory'),
+      box('lid', [0.223, 0.043, 0.46], [0, 0.31, 0]),
+      ...[-1, 1].map(k => box(k < 0 ? 'rear-strap' : 'front-strap', [0.235, 0.342, 0.032], [0, 0.172, k * 0.14], 'steel')),
+      box('catch', [0.026, 0.077, 0.058], [0.112, 0.28, 0], 'brass'),
+    ]), rotation: [0, -0.33, 0]},
+    {...group('canvas-roll', [0.865, 0.372, -0.415], [
+      {...cyl('canvas', 0.098, 0.098, 0.411, [0, 0, 0], AXIS_Z), shade: 1.4},
+      ...[-1, 1].map(k => group(k < 0 ? 'aft' : 'fore', [0, 0, k * 0.13], [
+        cyl('band', 0.107, 0.107, 0.035, [0, 0, 0], AXIS_Z, 'accessory'),
+        box('stand', [0.044, 0.251, 0.036], [0.032, -0.127, 0], 'steel'),
+      ])),
+    ]), rotation: [0, -0.29, 0]},
+    {...group('side-grip', PASS >= 5 ? [-0.477, 0.53, 0.676] : [-0.57, 0.492, 0.476], [
+      cyl('bar', 0.018, 0.018, 0.324, [0, 0, 0], AXIS_Z, 'steel'),
+      ...[-1, 1].map(k => box(k < 0 ? 'aft' : 'fore', [0.137, 0.045, 0.033], [-0.061, 0, k * 0.143])),
+    ]), rotation: [0, 0.34, 0]},
+    {...group('crew-panel', [0.535, 0.344, 0.459], [
+      box('foot', [0.14, 0.07, 0.22], [0.054, -0.2, 0.024], 'steel'),
+      box('housing', [0.193, 0.368, 0.374], [0, 0, 0], 'accessory'),
+      box('face', [0.174, 0.022, 0.347], [0, 0.19, 0], 'darkMetal'),
+      ...[-1, 1].map(k => group(k < 0 ? 'dial-a' : 'dial-b', [0, 0.212, k * 0.081], [
+        cyl('bezel', 0.061, 0.065, 0.023, [0, 0, 0], undefined, 'steel'),
+        cyl('inset', 0.05, 0.05, 0.01, [0, 0.013, 0], undefined, 'grille'),
+        box('needle', [0.009, 0.006, 0.051], [0, 0.019, 0.014], 'brass', [0, k * 0.62, 0]),
+      ])),
+    ]), rotation: [0, -0.34, 0]},
+  );
+  return nodes.map(nameChildren);
+}
+
 function turretSlot() {
   const {node: shell, levels} = turretShell();
-  // The race top doubles as the visible floor of the open fighting compartment.
-  const nodes = [
+  const nodes = PASS >= 4 ? turretInterior(levels[0]) : [
     cyl('turret-race', 0.95, 0.95, 0.08, [0, 0.03, 0], undefined, 'darkMetal', 48),
-    shell,
   ];
+  nodes.push(shell);
+  if (PASS >= 5) {
+    // Local origins are at the hips. Keep the third seat clear of the standing figure.
+    const member = (id, pose, [x, y, z], yaw, phase) => ({
+      id, type: 'helper', helper: 'detail.crew_member', position: [x, y - crewDrop, z], rotation: [0, yaw, 0], params: {pose, phase},
+    });
+    nodes.push(
+      member('crew-left', 'leaning', [-0.435, 0.378, 0.035], -0.055, 0),
+      member('crew-right', 'seated', [0.486, 0.388, -0.177], -0.105, 2.1),
+      member('crew-rear', 'standing', PASS >= 6 ? [0.115, 0.393, -0.477] : [-0.366, 0.393, -0.405], -0.025, 4.7),
+    );
+  }
   // Appliqué bosses on the front side plates (vehicle left edge indices 0..3 on +X).
   const bosses = [[1, 1, 0.35, 0.55], [1, 1, 0.75, 0.5], [1, 0, 0.3, 0.55], [1, 0, 0.7, 0.5]];
   for (const [side, mirror] of [['left', -1], ['right', 1]]) {
@@ -576,6 +740,25 @@ function turretSlot() {
 // Gun: M5 mount shield, 3-inch M7 barrel, breech inside the open turret.
 // ---------------------------------------------------------------------------
 const G = P.gun;
+// Faceted silhouette visible through the opening. Keep the trim in the
+// animated slot so it stays attached at every preview angle.
+function interiorCover() {
+  const outline = [[-0.19, -0.08], [-0.13, -0.15], [0.13, -0.15], [0.19, -0.08],
+    [0.19, 0.11], [0.125, 0.175], [-0.125, 0.175], [-0.19, 0.11]];
+  return group('interior-cover', [0, 0, -1.052], [
+    extrude('faceted-cover', outline, 0.585, [0, 0, 0], undefined, 'hullPrimary'),
+    extrude('end-trim', outline, 0.05, [0, 0, -0.049], undefined, 'steel'),
+    box('cover-recess', [0.235, 0.195, 0.023], [0, 0.007, -0.054], 'darkMetal'),
+    box('cover-inset', [0.148, 0.143, 0.018], [0, 0.007, -0.065], 'steel'),
+    box('cover-spine', [0.146, 0.025, 0.408], [0, 0.18, 0.289], 'accessory'),
+    ...[-1, 1].map(s => group(s < 0 ? 'left-trim' : 'right-trim', [s * 0.205, 0, 0.268], [
+      box('rail', [0.043, 0.096, 0.81], [0, 0, 0.043], 'steel'),
+      cyl('cap', 0.076, 0.076, 0.062, [s * 0.012, 0, 0.2], AXIS_X, 'hullPrimary'),
+      cyl('stud', 0.036, 0.036, 0.022, [s * 0.046, 0, 0.2], AXIS_X, 'darkMetal'),
+    ])),
+  ]);
+}
+
 function gunSlot() {
   const m = new Mesh();
   const r = G.shieldRear, f = G.shieldFront;
@@ -594,6 +777,7 @@ function gunSlot() {
     box('3in-m7-breech-ring', [0.30, 0.30, 0.42], [0, 0, r.z - 0.21], 'steel'),
     cyl('recoil-cylinder', 0.05, 0.05, 0.55, [0, 0.19, r.z - 0.10], AXIS_Z, 'steel', 16),
     box('breech-deflector-guard', [0.34, 0.04, 0.46], [0, -0.19, r.z - 0.30], 'steel'),
+    ...(PASS >= 4 ? [nameChildren(interiorCover())] : []),
   ];
 }
 
@@ -804,7 +988,8 @@ const tank = {
     nationality: 'USA',
     year: 1943,
   },
-  appearance: {baseColor: '#4a5d23'},
+  // Retain the game's current paint and traverse tuning when regenerating.
+  appearance: {baseColor: PASS >= 4 ? '#4f5230' : '#4a5d23'},
   durability: {health: 240, trackHealth: 150, armorSummary: {front: 38, side: 19, rear: 19, turret: 57}},
   mounts: {
     turretOffset: TU.offset,
@@ -816,7 +1001,7 @@ const tank = {
     horsepower: 375, weight: 29.6, maxSpeed: 11, maxReverseSpeed: 2, acceleration: 4.45, deceleration: 9,
     trackWidth: Math.round((2 * T.x + T.width) * 1000) / 1000, turnRateLimit: 0.54, rotationalInertia: 2.7,
   },
-  traverse: {turretSpeed: 0.078, gunSpeed: 0.1, maxElevationDeg: 30, maxDepressionDeg: 10},
+  traverse: {turretSpeed: PASS >= 4 ? 0.052 : 0.078, gunSpeed: 0.1, maxElevationDeg: 30, maxDepressionDeg: 10},
   weapons: {
     caliber: 76,
     reloadTime: 5000,

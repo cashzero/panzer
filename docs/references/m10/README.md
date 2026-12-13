@@ -15,6 +15,8 @@
 - Wikimedia Commons 實車照片（`photo-*.jpg`，1280 px 寬縮圖），用於判讀立體形狀，不參與量測：[湖口營區正面](https://commons.wikimedia.org/wiki/File:M10_Tank_Destroyer_Display_in_Hukou_Camp_20111105.jpg)、[湖口營區右前](https://commons.wikimedia.org/wiki/File:M10_Tank_Destroyer_Right_View_in_Hukou_Camp_20111105.jpg)、[Bovington 左側](https://commons.wikimedia.org/wiki/File:Bovington_Tank_Museum,_M10_Tank_Destroyer_-_geograph.org.uk_-_6655837.jpg)、[Fort Hood (2)](https://commons.wikimedia.org/wiki/File:M10_Wolverine_Tank_Destroyer,_3rd_Cavalry_Museum,Fort_Hood,_Texas_(2).jpg)（此車為 M10A1，只看砲塔與配重）。
 - 尺寸與數據交叉核對：[OnWar M10 資料](https://www.onwar.com/wwii/tanks/usa/us021m10.html)（車體 5.97 m、全長 6.83 m、寬 3.05 m、含機槍 2.90 m、仰俯 −10°/+30°、裝甲厚度與角度）、[Wikipedia M10](https://en.wikipedia.org/wiki/M10_tank_destroyer)（手搖砲塔約 80 秒一圈、duckbill 配重）、[TM 9-752 OCR 文字](https://archive.org/details/TM9-752)（履帶中心距 83 in、履帶寬 16 9/16 in；高度數字 OCR 遺失）、[Wikipedia 3-inch gun M5](https://en.wikipedia.org/wiki/3-inch_gun_M5)（M7 與 76 mm M1 同彈道；M79/M62 792 m/s、M42A1 853 m/s）。
 
+- 2026-12-13 內裝參考採用 [AMPS 的 Academy 1/35 M10 製作紀錄](https://www.amps-armor.org/SiteReviews/ShowReview.aspx?id=3333)與[完成模型俯視照](https://www.amps-armor.org/Media/Reviews/3333/2015-06-19-DAK__5104.JPG)。這是早期型套件，僅參考艙內的高低層次、圓座、後方收納與地板紋路。保留遊戲原有的後期型外殼。
+
 參考圖與照片是研究資料，不作為遊戲材質，也不代表製造尺寸。
 
 ## 比例尺與登錄
@@ -53,7 +55,27 @@
 - 已檢視前/後斜視、開頂俯視、+30°、−10°、90° 與 180° 旋轉（砲管在行軍固定架上方約 0.11 m）。這些是抽樣姿態，不是全姿態干涉證明。
 - 實際遊戲流程（Playwright + Edge）：選車畫面顯示 M10 與裝甲懸停、編制畫面可選為玩家及 AI 單位、部署後第三人稱與砲手視角、開火後裝填。主控台只有既有訊息（R3F `THREE.Clock`、`PCFSoftShadowMap` 棄用、D3D shader 編譯警告、favicon 404）。
 
-限制：OBB、差速器鑄件、配重曲面、履帶端部與小配件都是遊戲用近似；appliqué 螺栓座只做 hull 兩排、前斜板與砲塔各數個；車內只做砲尾與地板。遊戲數值中 M79/M62 的傷害與 30° 穿深點沿用同彈道的 M4A2(76)；手搖砲塔 0.078 rad/s 對應文獻約 80 s 一圈；血量 240、裝填 5 s、最高速度 11 m/s 是與既有車型並列的遊戲平衡值。
+限制：OBB、差速器鑄件、配重曲面、履帶端部與小配件都是遊戲用近似。appliqué 螺栓座只做 hull 兩排、前斜板與砲塔各數個。遊戲數值中 M79/M62 的傷害與 30° 穿深點沿用同彈道的 M4A2(76)。砲塔轉速 0.052 rad/s、血量 240、裝填 5 s、最高速度 11 m/s 均沿用遊戲設定。
+
+## Pass 4 開頂內裝
+
+車體頂面開出圓孔，孔下的防滑地板固定在車體上。環形平台、三張圓座、左右後架、儀表、扶手、帆布捲與收納箱跟著砲塔轉動。中央外罩隨俯仰移動。配件位置與色彩以遊戲視角辨識度為準。碰撞判定保留原車頂高度，測試分別檢查視覺地板與判定平面。
+
+啟動 Vite 後可開啟 `/docs/references/m10/compare.html?mode=perspective&interior`，加上 `&rear` 可切換到後方近照。擷取腳本會輸出 `interior.png` 和 `interior-rear.png`。
+
+## Pass 5 乘組員
+
+兩人坐姿、一人站姿。模型生成器調整了座椅和側邊扶手的位置，並將三個 `detail.crew_member` 放在 turret 的第一層。原點位於髖部。其他開頂車型也能沿用 `standing`、`leaning` 和 `seated` 三種姿勢，透過 `phase` 錯開待機動作。
+
+人物共用頭部、上身與下身幾何，獨立於砲塔的靜態合併網格。車身起伏時上身會略微反向傾斜。透視鏡頭以 60° 視野換算距離，達 100 m 就隱藏，回到 85 m 內再顯示。車輛被摧毀時移除人物。乘員僅供顯示。
+
+近照可用 `/docs/references/m10/compare.html?mode=perspective&crew&merged` 檢視。加上 `&destroyed` 可對照殘骸。砲塔外形量測仍採用原有殼體的頂點。
+
+## Pass 6 乘員高度
+
+依照使用者提供的後視與透視參考圖，把乘員、座椅與艙底一起下移 0.57 m，維持人物比例與外殼輪廓。後方乘員移至靠近中線的位置。上、下車體交界移除兩片原本封住艙底的內部面，座椅改為從環形平台向下懸掛。
+
+`crew.test.ts` 以頭部和上身各自離旋轉中心最遠的頂點估算最大高度，含呼吸縮放，檢查鋼盔始終低於砲塔側緣。可用 `?mode=perspective&crew&rear` 和 `?mode=perspective&crew&side` 檢視後方與水平側視角。
 
 ## 重現
 
@@ -63,7 +85,7 @@
 node docs/references/m10/generate.mjs                    # 寫入 src/tanks/m10（最新 pass）
 node docs/references/m10/capture.mjs after
 npx tsx docs/references/m10/verify.ts
-node --import tsx --test --test-isolation=none src/tanks/m10/armor.test.ts
+node --import tsx --test --test-isolation=none src/tanks/m10/armor.test.ts src/tanks/m10/crew.test.ts
 npm run lint
 ```
 

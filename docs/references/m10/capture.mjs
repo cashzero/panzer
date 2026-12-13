@@ -35,7 +35,13 @@ try {
   await page.screenshot({path: `${output}${label}-model.png`});
   if (label === 'after') {
     await page.setViewportSize({width: 1200, height: 800});
-    for (const [name, params] of [['front-quarter', ''], ['rear-quarter', '&rear'], ['open-top', '&open'], ['elevation', '&elevation=30'], ['depression', '&elevation=-10'], ['traverse', '&traverse=90'], ['traverse-rear', '&traverse=180&rear']]) {
+    for (const [name, params] of [
+      ['front-quarter', ''], ['rear-quarter', '&rear'], ['open-top', '&open'],
+      ['interior', '&interior'], ['interior-rear', '&interior&rear'],
+      ['crew', '&crew'], ['crew-aft', '&crew&rear'], ['crew-side', '&crew&side'],
+      ['elevation', '&elevation=30'], ['depression', '&elevation=-10'],
+      ['traverse', '&traverse=90'], ['traverse-rear', '&traverse=180&rear'],
+    ]) {
       await page.goto(`${base}/docs/references/m10/compare.html?mode=perspective${params}`);
       await page.waitForFunction(loaded, required);
       await settle();

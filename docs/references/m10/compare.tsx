@@ -3,6 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {Canvas} from '@react-three/fiber';
 import * as THREE from 'three';
+import {trackAppearance} from '../../../src/tanks/core/trackFinish';
 import {createParametricRenderer} from '../../../src/tanks/core/ParametricTankRenderer';
 import type {ModelNode, TankModelSpec} from '../../../src/tanks/core/types';
 import model from '../../../src/tanks/m10/model.json';
@@ -20,8 +21,10 @@ Object.values(namedModel.slots).forEach(nameNodes);
 const {HullComponent, TracksComponent, TurretComponent, GunComponent} = createParametricRenderer(namedModel);
 const query = new URLSearchParams(location.search);
 const mode = query.get('mode') ?? 'overlay';
-const props = {color: mode === 'perspective' ? tank.appearance.baseColor : '#668c9b', destroyed: query.has('destroyed'), destroyedColor: '#555'};
-const trackMat = new THREE.MeshStandardMaterial({color: '#687b83', roughness: 0.9});
+const crew = mode === 'perspective' && query.has('crew');
+const interior = mode === 'perspective' && (crew || query.has('interior'));
+const props = {color: mode === 'perspective' ? tank.appearance.baseColor : '#668c9b', destroyed: query.has('destroyed'), destroyedColor: '#555', merged: query.has('merged')};
+const tracks = trackAppearance(tank.meta.nationality, undefined, props.destroyed ? props.destroyedColor : undefined);
 const elevation = THREE.MathUtils.degToRad(Number(query.get('elevation') ?? 0));
 const traverse = THREE.MathUtils.degToRad(Number(query.get('traverse') ?? 0));
 const vec3 = (v: number[]) => v as [number, number, number];
@@ -29,8 +32,8 @@ const vec3 = (v: number[]) => v as [number, number, number];
 function Tank() {
   return <group>
     <HullComponent {...props}/>
-    <TracksComponent {...props} isLeft trackMat={trackMat}/>
-    <TracksComponent {...props} isLeft={false} trackMat={trackMat}/>
+    <TracksComponent {...props} isLeft {...tracks}/>
+    <TracksComponent {...props} isLeft={false} {...tracks}/>
     <group position={vec3(tank.mounts.turretOffset)} rotation={[0, traverse, 0]}>
       <TurretComponent {...props}/>
       <group position={vec3(tank.mounts.gunPivotOffset)} rotation={[-elevation, 0, 0]}><GunComponent {...props}/></group>
@@ -42,9 +45,11 @@ interface View {name: string; left: number; top: number; width: number; height: 
 // Cameras are fixed from the baseline onward. Origins are in panel pixels:
 // side/front/rear 164 px/m (508 mm wheels, 83 in tread), plan 160 px/m
 // (least-squares registration of shared longitudinal landmarks).
-const perspectiveFrom: [number, number, number] = query.has('rear') ? [-8, 6, -10] : query.has('open') ? [5, 12, -4] : [8, 6, 10];
+const perspectiveFrom: [number, number, number] = crew && query.has('side') ? [10, 2.25, tank.mounts.turretOffset[2]] :
+  crew ? (query.has('rear') ? [1.6, 6.2, -10] : [6, 8, 10]) : interior ? (query.has('rear') ? [-4, 12, -6] : [4, 14, 5]) :
+  query.has('rear') ? [-8, 6, -10] : query.has('open') ? [5, 12, -4] : [8, 6, 10];
 const views: View[] = mode === 'perspective' ? [
-  {name: 'perspective', left: 0, top: 0, width: 1200, height: 800, ppm: 135, origin: [600, 500], position: perspectiveFrom, up: [0, 1, 0]},
+  {name: 'perspective', left: 0, top: 0, width: 1200, height: 800, ppm: crew ? 415 : interior ? 266 : 135, origin: [600, interior ? 400 : 500], position: perspectiveFrom, up: [0, 1, 0]},
 ] : [
   {name: 'side', left: 0, top: 0, width: 1200, height: 670, ppm: 164, origin: [686, 629], position: [20, 0, 0], up: [0, 1, 0]},
   {name: 'top', left: 0, top: 670, width: 1200, height: 560, ppm: 160, origin: [671, 290], position: [0, 20, 0], up: [-1, 0, 0]},
@@ -83,7 +88,10 @@ createRoot(document.getElementById('root')!).render(<>
     <Canvas orthographic dpr={1} gl={{preserveDrawingBuffer: true, alpha: true, antialias: true}}
       onCreated={({camera, gl, scene}) => {
         const c = camera as THREE.OrthographicCamera;
-        c.position.fromArray(v.position); c.up.fromArray(v.up); c.lookAt(0, mode === 'perspective' ? 1.2 : 0, 0);
+        c.position.fromArray(v.position); c.up.fromArray(v.up);
+        if (interior) {
+          c.lookAt(0, crew ? 2.25 : 2.1, tank.mounts.turretOffset[2]);
+        } else c.lookAt(0, mode === 'perspective' ? 1.2 : 0, 0);
         c.left = -v.origin[0] / v.ppm; c.right = (v.width - v.origin[0]) / v.ppm;
         c.top = v.origin[1] / v.ppm; c.bottom = -(v.height - v.origin[1]) / v.ppm;
         c.near = 0.1; c.far = 100; c.updateProjectionMatrix(); gl.setClearColor(0xffffff, 0);
