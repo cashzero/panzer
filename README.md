@@ -59,6 +59,4 @@ On the order-of-battle map, scroll to zoom and right-drag to pan. Click a tank i
 
 ## Third-party assets
 
-- `CLAUDE.md` — architecture; `src/tanks/CLAUDE.md` — adding a tank
-- `openspec/` — product spec, implemented features, roadmap
-- Third-party asset licences: `public/assets/*/README.md`, `src/rendering/vendor/`
+Sources and licences are listed in `public/assets/*/README.md` and `src/rendering/vendor/`.
