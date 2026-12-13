@@ -1,10 +1,9 @@
-import { useEffect, useMemo } from 'react';
-import { useTexture } from '@react-three/drei';
-import { useThree } from '@react-three/fiber';
+import { useEffect, useLayoutEffect, useMemo } from 'react';
+import { useLoader, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../store';
 import { groundContacts, groundContactGLSL } from './groundContacts';
-import { createTerrainSplatData, ROAD_DISTANCE_RANGE } from './terrainSplat';
+import { getTerrainSplatData, ROAD_DISTANCE_RANGE } from './terrainSplat';
 import hexTiling from './vendor/hexTiling.glsl?raw';
 import { getMeadowNoiseUniform, meadowNoise } from './meadowNoise';
 import { getWoodlandMask } from './woodland';
@@ -29,9 +28,7 @@ const paths = ['grass004', 'brown_mud_dry', 'gravel_road'].flatMap(
   (name) => ['Diffuse', 'nor_gl'].map((map) => `/assets/terrain/${name}/${map}.jpg`),
 ).concat('/assets/terrain/aerial_grass_rock/Diffuse.jpg');
 
-export function GroundMaterial() {
-  const loaded = useTexture(paths);
-  const { gl } = useThree();
+function useGroundMaps() {
   const roadNetwork = useGameStore((s) => s.roadNetwork);
   const farmlands = useGameStore((s) => s.farmlands);
   const buildings = useGameStore((s) => s.buildings);
@@ -46,16 +43,8 @@ export function GroundMaterial() {
     texture.needsUpdate = true;
     return texture;
   }, [treeLayout, roadNetwork.terrainSize]);
-  const textures = useMemo(() => loaded.map((source, index) => {
-    const texture = source.clone();
-    texture.colorSpace = index % 2 === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    texture.needsUpdate = true;
-    return texture;
-  }), [loaded, gl]);
   const splat = useMemo(() => {
-    const { data, resolution, crops, cropResolution } = createTerrainSplatData(roadNetwork, farmlands, buildings, 2048, yards);
+    const { data, resolution, crops, cropResolution } = getTerrainSplatData(roadNetwork, farmlands, buildings, yards);
     const toTexture = (source: Uint8Array, size: number, format: THREE.PixelFormat) => {
       const texture = new THREE.DataTexture(source, size, size, format);
       texture.minFilter = texture.magFilter = THREE.LinearFilter;
@@ -65,6 +54,66 @@ export function GroundMaterial() {
     };
     return { ground: toTexture(data, resolution, THREE.RGFormat), crops: toTexture(crops, cropResolution, THREE.RGBAFormat) };
   }, [roadNetwork, farmlands, buildings, yards]);
+  useEffect(() => () => { splat.ground.dispose(); splat.crops.dispose(); }, [splat]);
+  useEffect(() => () => woodland.dispose(), [woodland]);
+  return { splat, woodland, size: roadNetwork.terrainSize };
+}
+
+/** At planning scale the land-use maps suffice. Fetch the close-up scans
+ * in the background without suspending the map or uploading them here. */
+export function PlanningGroundMaterial() {
+  const { splat, woodland, size } = useGroundMaps();
+  useEffect(() => { useLoader.preload(THREE.TextureLoader, paths); }, []);
+  const material = useMemo(() => {
+    const ground = new THREE.MeshLambertMaterial({ map: splat.ground });
+    ground.customProgramCacheKey = () => 'planning-ground-v1';
+    ground.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, {
+        cropSplat: { value: splat.crops }, woodSplat: { value: woodland },
+        groundSize: { value: size }, meadowNoiseMap: getMeadowNoiseUniform(),
+      });
+      shader.fragmentShader = `
+        uniform sampler2D cropSplat, woodSplat;
+        uniform float groundSize;
+        ${meadowNoise}
+      ` + shader.fragmentShader.replace('#include <map_fragment>', `
+        // Plane UVs start at +Z. The shared maps start at -Z.
+        vec2 uvGround = vec2(vMapUv.x, 1.0 - vMapUv.y);
+        vec2 worldXZ = (uvGround - 0.5) * groundSize;
+        vec2 field = texture2D(map, uvGround).rg;
+        vec3 crops = texture2D(cropSplat, uvGround).rgb;
+        float woods = texture2D(woodSplat, uvGround).r;
+        float roadDistance = (field.r - 0.5) * ${ROAD_DISTANCE_RANGE * 2}.0;
+        vec3 land = pastureTone(vec3(0.24, 0.27, 0.12), meadowDryness(worldXZ));
+        land = mix(land, vec3(0.24, 0.17, 0.10), field.g);
+        land = mix(land, vec3(0.17, 0.105, 0.06), crops.r);
+        land = mix(land, vec3(0.43, 0.34, 0.16), crops.g);
+        land = mix(land, vec3(0.32, 0.32, 0.13), crops.b);
+        land = mix(land, vec3(0.08, 0.105, 0.04), woods);
+        float road = 1.0 - smoothstep(-1.0, 2.0, roadDistance);
+        diffuseColor.rgb *= mix(land, vec3(0.48, 0.39, 0.27), road);
+      `);
+    };
+    return ground;
+  }, [splat, woodland, size]);
+  useEffect(() => () => material.dispose(), [material]);
+  return <primitive object={material} attach="material" />;
+}
+
+export function GroundMaterial() {
+  // useTexture also uploads the unconfigured originals. Only the configured
+  // clones should reach the GPU, once per battle context.
+  const loaded = useLoader(THREE.TextureLoader, paths);
+  const gl = useThree((state) => state.gl);
+  const { splat, woodland, size } = useGroundMaps();
+  const textures = useMemo(() => loaded.map((source, index) => {
+    const texture = source.clone();
+    texture.colorSpace = index % 2 === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    texture.needsUpdate = true;
+    return texture;
+  }), [loaded, gl]);
 
   const material = useMemo(() => {
     const ground = new THREE.MeshPhysicalMaterial({
@@ -78,7 +127,7 @@ export function GroundMaterial() {
         grassAlbedo: { value: textures[0] }, grassNormal: { value: textures[1] },
         soilAlbedo: { value: textures[2] }, soilNormal: { value: textures[3] },
         roadAlbedo: { value: textures[4] }, roadNormal: { value: textures[5] },
-        groundSplat: { value: splat.ground }, cropSplat: { value: splat.crops }, woodSplat: { value: woodland }, groundSize: { value: roadNetwork.terrainSize },
+        groundSplat: { value: splat.ground }, cropSplat: { value: splat.crops }, woodSplat: { value: woodland }, groundSize: { value: size },
         groundContacts, meadowNoiseMap: getMeadowNoiseUniform(),
         hexTilingUseContrastCorrectedBlending: { value: false },
         hexTilingPatchScale: { value: 2 }, hexTilingLookupSkipThreshold: { value: 0.01 },
@@ -252,19 +301,17 @@ export function GroundMaterial() {
       `);
     };
     return ground;
-  }, [textures, splat, woodland, roadNetwork.terrainSize]);
-  useEffect(() => {
+  }, [textures, splat, woodland, size]);
+  useLayoutEffect(() => {
     groundShaderInputs.groundSplat.value = splat.ground;
     groundShaderInputs.cropSplat.value = splat.crops;
     groundShaderInputs.woodSplat.value = woodland;
     groundShaderInputs.grassAlbedo.value = textures[0];
     groundShaderInputs.soilAlbedo.value = textures[2];
     groundShaderInputs.macroAlbedo.value = textures[6];
-    groundShaderInputs.groundSize.value = roadNetwork.terrainSize;
-  }, [splat, woodland, textures, roadNetwork.terrainSize]);
+    groundShaderInputs.groundSize.value = size;
+  }, [splat, woodland, textures, size]);
   useEffect(() => () => material.dispose(), [material]);
-  useEffect(() => () => { splat.ground.dispose(); splat.crops.dispose(); }, [splat]);
-  useEffect(() => () => woodland.dispose(), [woodland]);
   useEffect(() => () => textures.forEach((texture) => texture.dispose()), [textures]);
   return <primitive object={material} attach="material" />;
 }

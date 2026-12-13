@@ -1,11 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createTerrainSplatData } from './terrainSplat';
+import { createTerrainSplatData, getTerrainSplatData } from './terrainSplat';
 import type { RoadNetwork } from '../roads';
 
 const network: RoadNetwork = { seed: 1, terrainSize: 100, junctions: [], segments: [
   { points: [[-40, -40], [40, 40]], halfWidth: 4 },
 ] };
+
+test('planning and battle share pixels only for the same world', () => {
+  const world = { ...network, segments: [] };
+  const fields = [], buildings = [], yards = [];
+  const first = getTerrainSplatData(world, fields, buildings, yards);
+  assert.equal(getTerrainSplatData(world, fields, buildings, yards), first);
+  const changed = getTerrainSplatData(world, [
+    { id: 'plot', center: [0, 0, 0], rotation: 0, width: 15, depth: 10, crop: 'ploughed' },
+  ], buildings, yards);
+  assert.equal(sample(first, 0, 0, 1), 0);
+  assert.ok(sample(changed, 0, 0, 1) > 0.9);
+});
+
 function sample(map: ReturnType<typeof createTerrainSplatData>, x: number, z: number, channel = 0) {
   const px = (x / map.size + 0.5) * map.resolution - 0.5;
   const pz = (z / map.size + 0.5) * map.resolution - 0.5;

@@ -253,13 +253,12 @@ export function TankSelect() {
         <Canvas
           camera={{ position: [8, 5, 8], fov: 40 }}
           dpr={[1, 1.5]}
-          shadows
+          shadows="percentage"
           gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
           onCreated={({ gl }) => {
             gl.outputColorSpace = THREE.SRGBColorSpace;
             gl.toneMapping = THREE.ACESFilmicToneMapping;
             gl.toneMappingExposure = 0.9;
-            gl.shadowMap.type = THREE.PCFSoftShadowMap;
           }}
         >
           <PreviewStudio />

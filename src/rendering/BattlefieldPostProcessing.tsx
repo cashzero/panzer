@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -47,7 +47,7 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
   // variant of every material on the first map frame (over a second). The
   // map draws through the same targets with a plain render pass instead of
   // AO and bloom.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const composer = new EffectComposer(gl);
     const ao = new N8AOPass(scene, camera, 1, 1);
     ao.configuration.gammaCorrection = false;
@@ -77,6 +77,16 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
     pipeline.current = composer;
     shockwaves.current = shock;
     battlePasses.current = { ao, bloom, plain, grade };
+    // Submit links together before the first draw asks for uniform locations.
+    // The scene renders into linear HDR. Compiling against the screen would
+    // create a second, tone-mapped program for every world material.
+    const previous = gl.getRenderTarget();
+    try {
+      gl.setRenderTarget(composer.readBuffer);
+      gl.compile(scene, camera);
+    } finally {
+      gl.setRenderTarget(previous);
+    }
     return () => {
       pipeline.current = null;
       shockwaves.current = null;
@@ -163,7 +173,6 @@ export function BattlefieldPostProcessing({ mapMode }: { mapMode: boolean }) {
       }
       pipeline.current.render(delta);
     }
-    else gl.render(scene, camera);
     if (import.meta.env.DEV && delta < 2) {
       sample.current.seconds += delta;
       sample.current.frames++;

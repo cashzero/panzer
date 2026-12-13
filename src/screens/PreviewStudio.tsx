@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -62,11 +62,11 @@ function createPadTexture() {
 }
 
 export function PreviewStudio({ shadows = true }: { shadows?: boolean }) {
-  const { gl, scene } = useThree();
+  const { gl, scene, camera } = useThree();
   const floor = useMemo(createFloorTexture, []);
   const pad = useMemo(createPadTexture, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const generator = new THREE.PMREMGenerator(gl);
     const environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
     const previous = scene.environment;
@@ -74,12 +74,13 @@ export function PreviewStudio({ shadows = true }: { shadows?: boolean }) {
     scene.environment = environment;
     scene.environmentIntensity = 0.35;
     generator.dispose();
+    gl.compile(scene, camera);
     return () => {
       scene.environment = previous;
       scene.environmentIntensity = previousIntensity;
       environment.dispose();
     };
-  }, [gl, scene]);
+  }, [gl, scene, camera]);
   useEffect(() => () => { floor.dispose(); pad.dispose(); }, [floor, pad]);
 
   return (

@@ -1,6 +1,6 @@
 import { GAME_CONFIG } from './config';
 import type { BuildingInstance } from './buildings';
-import type { RoadNetwork } from './roads';
+import { getRoadInfluence, type RoadNetwork } from './roads';
 import { createNoise2D } from 'simplex-noise';
 
 function mulberry32(seed: number) {
@@ -68,6 +68,51 @@ export function getTerrainHeightAt(
   return baseHeight + (roadHeight - baseHeight) * roadInfluence.influence;
 }
 
+function foundationBounds(building: BuildingInstance, flattenMargin: number) {
+  return (building.width + building.depth) * 0.5 + GAME_CONFIG.buildings.foundationFlatMargin * 2 + flattenMargin;
+}
+
+function foundationBlend(building: BuildingInstance) {
+  return Math.max(GAME_CONFIG.buildings.footprintFlattenMargin, Math.min(building.width, building.depth) * 0.45);
+}
+
+/** Only vertices near a road, junction or foundation need the full terrain sampler. */
+export function buildTerrainHeights(network: RoadNetwork, buildings: BuildingInstance[], segments: number) {
+  const row = segments + 1;
+  const half = network.terrainSize / 2;
+  const spacing = network.terrainSize / segments;
+  const modified = new Uint8Array(row * row);
+  const mark = (ax: number, az: number, bx: number, bz: number, margin: number) => {
+    const low = (a: number, b: number) => Math.max(0, Math.floor((Math.min(a, b) - margin + half) / spacing));
+    const high = (a: number, b: number) => Math.min(segments, Math.ceil((Math.max(a, b) + margin + half) / spacing));
+    const x0 = low(ax, bx), x1 = high(ax, bx);
+    const z0 = low(az, bz), z1 = high(az, bz);
+    if (x0 > x1) return;
+    for (let iz = z0; iz <= z1; iz++) modified.fill(1, iz * row + x0, iz * row + x1 + 1);
+  };
+  for (const { points, halfWidth } of network.segments) {
+    for (let i = 1; i < points.length; i++) {
+      mark(...points[i - 1], ...points[i], halfWidth + GAME_CONFIG.roads.blendMargin);
+    }
+  }
+  for (const [x, z] of network.junctions) mark(x, z, x, z, GAME_CONFIG.buildings.villageFlattenRadius);
+  for (const building of buildings) {
+    const [x, , z] = building.position;
+    mark(x, z, x, z, foundationBounds(building, foundationBlend(building)));
+  }
+
+  const heights = new Float32Array(row * row);
+  for (let iz = 0; iz < row; iz++) {
+    const z = iz * spacing - half;
+    for (let ix = 0; ix < row; ix++) {
+      const x = ix * spacing - half;
+      const i = iz * row + ix;
+      heights[i] = modified[i] ? sampleTerrainHeight(x, z, network, getRoadInfluence, buildings) : getRawTerrainHeight(x, z);
+    }
+  }
+  return heights;
+}
+
 export function sampleTerrainHeight(
   x: number,
   z: number,
@@ -97,13 +142,10 @@ export function sampleTerrainHeight(
     const dx = x - building.position[0];
     const dz = z - building.position[2];
     const hardMargin = GAME_CONFIG.buildings.foundationFlatMargin;
-    const flattenMargin = Math.max(
-      GAME_CONFIG.buildings.footprintFlattenMargin,
-      Math.min(building.width, building.depth) * 0.45,
-    );
+    const flattenMargin = foundationBlend(building);
     // Conservative bounds enclose the rotated footprint plus its blend region.
     // Most visibility-ray samples are far away: skip their trig and distance work.
-    const bounds = (building.width + building.depth) * 0.5 + hardMargin * 2 + flattenMargin;
+    const bounds = foundationBounds(building, flattenMargin);
     if (Math.abs(dx) > bounds || Math.abs(dz) > bounds) continue;
     // Building rotation is a three.js Y rotation (see worldToBuildingLocal in buildings.ts).
     const c = Math.cos(building.rotation);

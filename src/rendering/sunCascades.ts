@@ -164,6 +164,10 @@ float sunCascadeSample( sampler2DShadow shadowMap, vec2 shadowMapSize, float sha
 	#pragma unroll_loop_start
 	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
 
+		// The battle has exactly three shadow-only lights followed by the sun.
+		// Elide the three copies of the full BRDF at compile time. Studio lights
+		// cast their own shadows and still use the standard light path below.
+		#if !defined( USE_SHADOWMAP ) || NUM_DIR_LIGHT_SHADOWS != ${CASCADE_PLAN.length} || NUM_DIR_LIGHTS != ${CASCADE_PLAN.length + 1} || UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS
 		directionalLight = directionalLights[ i ];
 
 		if ( directionalLight.color.r + directionalLight.color.g + directionalLight.color.b > 0.0 ) {
@@ -180,6 +184,7 @@ float sunCascadeSample( sampler2DShadow shadowMap, vec2 shadowMapSize, float sha
 			RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 
 		}
+		#endif
 
 	}
 	#pragma unroll_loop_end`;

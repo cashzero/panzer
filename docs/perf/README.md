@@ -8,6 +8,21 @@
 - Playwright 裝在 repo 外，執行時以 `NODE_PATH` 指向該安裝的 `node_modules`，與 `docs/references/*/capture.mjs` 相同。
 - 使用本機 Edge（`channel: 'msedge'`）並開啟實體 GPU（ANGLE D3D11）。輸出會記錄 renderer 字串；不同機器、瀏覽器、解析度的數字不可直接比較。
 
+## 進場讀取時間
+
+```bash
+npm run build
+node docs/perf/deploy.mjs
+```
+
+`deploy.mjs` 會自行提供本機靜態服務，預設讀取 `dist`，也可在指令後指定另一份建置目錄。每次啟動全新的 Edge，使用 1366 × 768 視窗與預設 2 km 地圖。測完會用 M 鍵開關地圖，檢查操作是否有回應。比較時請在同一台機器逐次執行，避免同時建置或跑其他測試。
+
+| 欄位 | 計時範圍 |
+|---|---|
+| `planningMs` | 開啟網頁到規劃地圖的格線標籤可見 |
+| `readyMs` | 點擊 Deploy 到載入畫面開始淡出 |
+| `visibleMs` | 點擊 Deploy 到載入畫面完全移除，含淡出時間 |
+
 ## `bench.mjs`
 
 ```bash

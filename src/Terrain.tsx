@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { getRoadInfluence, type RoadNetwork } from './roads';
 import { GroundMaterial } from './rendering/GroundMaterial';
 import { useGameStore, MAP_SIZE_VALUES } from './store';
 import type { BuildingInstance } from './buildings';
-import { sampleTerrainHeight } from './terrainHeight';
+import { buildTerrainHeights, sampleTerrainHeight } from './terrainHeight';
 import { GrassField } from './rendering/GrassField';
 
 export function getTerrainHeight(x: number, z: number): number {
@@ -36,13 +36,7 @@ function getTerrainHeightField(): TerrainHeightField {
     && heightField.buildings === state.buildings && heightField.size === size) return heightField;
   const segments = getTerrainSegments(size);
   const spacing = size / segments;
-  const heights = new Float32Array((segments + 1) * (segments + 1));
-  for (let iz = 0; iz <= segments; iz++) {
-    for (let ix = 0; ix <= segments; ix++) {
-      heights[iz * (segments + 1) + ix] = sampleTerrainHeight(
-        ix * spacing - size / 2, iz * spacing - size / 2, state.roadNetwork, getRoadInfluence, state.buildings);
-    }
-  }
+  const heights = buildTerrainHeights(state.roadNetwork, state.buildings, segments);
   heightField = { roadNetwork: state.roadNetwork, buildings: state.buildings, size, segments, spacing, heights };
   return heightField;
 }
@@ -157,7 +151,7 @@ export function raycastTerrain(
  */
 export type GroundCover = 'shown' | 'hidden' | 'none';
 
-export function Terrain({ groundCover = 'shown' }: { groundCover?: GroundCover }) {
+export function Terrain({ groundCover = 'shown', children }: { groundCover?: GroundCover; children?: ReactNode }) {
   const mapSize = useGameStore((s) => s.mapSize);
   const roadNetwork = useGameStore((s) => s.roadNetwork);
   const buildings = useGameStore((s) => s.buildings);
@@ -167,14 +161,9 @@ export function Terrain({ groundCover = 'shown' }: { groundCover?: GroundCover }
     const geo = new THREE.PlaneGeometry(terrainSize, terrainSize, segments, segments);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
-    // Share the vertex heights with getTerrainMeshHeight instead of sampling twice.
-    const field = getTerrainHeightField();
-    const row = field.segments + 1;
-    for (let i = 0; i < pos.count; i++) {
-      const ix = Math.round((pos.getX(i) + field.size / 2) / field.spacing);
-      const iz = Math.round((pos.getZ(i) + field.size / 2) / field.spacing);
-      pos.setY(i, field.heights[iz * row + ix]);
-    }
+    // After rotation PlaneGeometry runs from -Z to +Z, in height-field order.
+    const { heights } = getTerrainHeightField();
+    for (let i = 0; i < pos.count; i++) pos.setY(i, heights[i]);
     geo.computeVertexNormals();
     return geo;
   }, [terrainSize, segments, roadNetwork, buildings]);
@@ -182,7 +171,7 @@ export function Terrain({ groundCover = 'shown' }: { groundCover?: GroundCover }
   return (
     <group>
       <mesh geometry={geometry} receiveShadow>
-        <GroundMaterial />
+        {children ?? <GroundMaterial />}
       </mesh>
       {/* Hidden, not unmounted: rebuilding the blades stalled every return from the map. */}
       {groundCover !== 'none' && <GrassField visible={groundCover === 'shown'} />}

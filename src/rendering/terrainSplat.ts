@@ -10,6 +10,26 @@ const CROP_CHANNEL: Record<FarmlandCrop, number | null> = { ploughed: 0, stubble
 /** Crop weights reach this far past the plot edge; direction reaches further still. */
 const CROP_BLEND = GAME_CONFIG.farmland.edgeBlend;
 
+// Planning and battle use separate WebGL contexts. Reuse the current world's
+// pixels across mounts, but let each renderer own and dispose its GPU textures.
+let cached: {
+  network: RoadNetwork;
+  farmlands: FarmlandPlot[];
+  buildings: BuildingInstance[];
+  yards: FarmYard[];
+  pixels: ReturnType<typeof createTerrainSplatData>;
+} | undefined;
+
+export function getTerrainSplatData(
+  network: RoadNetwork, farmlands: FarmlandPlot[], buildings: BuildingInstance[], yards: FarmYard[],
+) {
+  if (cached?.network === network && cached.farmlands === farmlands
+    && cached.buildings === buildings && cached.yards === yards) return cached.pixels;
+  const pixels = createTerrainSplatData(network, farmlands, buildings, 2048, yards);
+  cached = { network, farmlands, buildings, yards, pixels };
+  return pixels;
+}
+
 /** Signed road-edge distance (R), farmland / exposed soil (G).
  * `crops` is a half-resolution RGBA map: ploughed, stubble and hay weights, and
  * the row direction as angle / pi in A. The angle extends past each plot's
@@ -47,20 +67,27 @@ export function createTerrainSplatData(
       rasterize(Math.min(ax, bx) - margin, Math.min(az, bz) - margin,
         Math.max(ax, bx) + margin, Math.max(az, bz) + margin, (x, z, offset) => {
           const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSquared));
-          const distance = Math.hypot(x - ax - t * dx, z - az - t * dz) - road.halfWidth;
+          const rx = x - ax - t * dx, rz = z - az - t * dz;
+          const squared = rx * rx + rz * rz;
+          if (squared >= margin * margin) return;
+          const distance = Math.sqrt(squared) - road.halfWidth;
           const encoded = Math.round(Math.max(0, Math.min(1, distance / (2 * ROAD_DISTANCE_RANGE) + 0.5)) * 255);
           data[offset] = Math.min(data[offset], encoded);
         });
     }
   }
   const soilPatch = (x: number, z: number, width: number, depth: number, angle: number, blend: number, strength: number) => {
+    if (strength === 0) return;
     const c = Math.cos(angle), s = Math.sin(angle);
     const boundX = Math.abs(c) * width / 2 + Math.abs(s) * depth / 2 + blend;
     const boundZ = Math.abs(s) * width / 2 + Math.abs(c) * depth / 2 + blend;
     rasterize(x - boundX, z - boundZ, x + boundX, z + boundZ, (wx, wz, offset) => {
       const dx = wx - x, dz = wz - z;
       const localX = dx * c + dz * s, localZ = -dx * s + dz * c;
-      const distance = Math.hypot(Math.max(0, Math.abs(localX) - width / 2), Math.max(0, Math.abs(localZ) - depth / 2));
+      const edgeX = Math.max(0, Math.abs(localX) - width / 2);
+      const edgeZ = Math.max(0, Math.abs(localZ) - depth / 2);
+      const distance = Math.sqrt(edgeX * edgeX + edgeZ * edgeZ);
+      if (distance >= blend) return;
       const t = Math.max(0, 1 - distance / blend);
       data[offset + 1] = Math.max(data[offset + 1], Math.round(t * t * (3 - 2 * t) * strength * 255));
     });
@@ -94,7 +121,9 @@ export function createTerrainSplatData(
         const wx = (ix + 0.5) * cropSpacing - half;
         const dx = wx - x, dz = wz - z;
         const localX = dx * c + dz * s, localZ = -dx * s + dz * c;
-        const distance = Math.hypot(Math.max(0, Math.abs(localX) - plot.width / 2), Math.max(0, Math.abs(localZ) - plot.depth / 2));
+        const edgeX = Math.max(0, Math.abs(localX) - plot.width / 2);
+        const edgeZ = Math.max(0, Math.abs(localZ) - plot.depth / 2);
+        const distance = Math.sqrt(edgeX * edgeX + edgeZ * edgeZ);
         if (distance > reach) continue;
         const t = Math.max(0, 1 - distance / CROP_BLEND);
         const weight = t * t * (3 - 2 * t);

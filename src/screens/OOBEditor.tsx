@@ -117,7 +117,7 @@ export function OOBEditor() {
 
       <footer className="orders__vehicle">
         <div className="orders__preview" ref={canvasContainerRef}>
-          <Canvas camera={{ position: [8, 5, 8], fov: 40 }} gl={{ antialias: true }} shadows
+          <Canvas camera={{ position: [8, 5, 8], fov: 40 }} gl={{ antialias: true }} shadows="percentage"
             onCreated={({ gl }) => { gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 0.9; }}>
             <PreviewStudio />
             <Suspense fallback={null}>

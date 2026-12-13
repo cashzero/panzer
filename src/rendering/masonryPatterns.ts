@@ -19,6 +19,7 @@ export type MasonryPattern = 'brick' | 'ashlar' | 'rubble' | 'tile' | 'slate' | 
 const PATTERN_ID: Record<MasonryPattern, number> = { brick: 1, ashlar: 2, rubble: 3, tile: 4, slate: 5, thatch: 6 };
 
 const patternGlsl = /* glsl */ `
+  uniform int masonryPattern;
   varying vec3 vPatternNormal;
   float patternHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   vec2 patternHash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
@@ -70,7 +71,7 @@ const patternFragment = /* glsl */ `
     float cellDetail;
     vec2 fp = patternFootprint(puv);
     vec3 base = diffuseColor.rgb;
-    #if MASONRY_PATTERN == 1
+    if (masonryPattern == 1) {
       // Picard brick: 22 x 6.5 cm bricks, pale lime mortar, the odd overburnt brick.
       float detail = patternDetail(puv.y, 0.12);
       float joint = bondJoint(puv, vec2(0.235, 0.075), 0.016, fp, cell, cellDetail);
@@ -83,14 +84,14 @@ const patternFragment = /* glsl */ `
       vec3 mortar = vec3(0.4, 0.36, 0.31);
       vec3 distant = mix(wallTone * 0.99, mortar, bondShare(vec2(0.235, 0.075), 0.016));
       diffuseColor.rgb = mix(distant, mix(brick, mortar, joint), detail);
-    #elif MASONRY_PATTERN == 2
+    } else if (masonryPattern == 2) {
       // Dressed limestone ashlar in 32 cm courses with fine joints.
       float detail = patternDetail(puv.y, 0.32);
       float joint = bondJoint(puv, vec2(0.62, 0.32), 0.018, fp, cell, cellDetail);
       float tone = mix(0.5, patternHash(cell), cellDetail);
       relief = (tone * 0.008 - joint * 0.012) * detail;
       diffuseColor.rgb = mix(base, mix(base * (0.81 + tone * 0.31), base * 0.59, joint), detail);
-    #elif MASONRY_PATTERN == 3
+    } else if (masonryPattern == 3) {
       // Random rubble: irregular stones in a Voronoi cell pattern, darker mortar.
       float detail = patternDetail(puv.y, 0.25);
       vec2 g = puv / vec2(0.34, 0.22);
@@ -108,7 +109,7 @@ const patternFragment = /* glsl */ `
       relief = (tone * 0.021 - joint * 0.016) * detail;
       vec3 stone = base * (0.8 + tone * 0.38) * mix(vec3(1.0), vec3(1.05, 0.98, 0.88), step(0.7, tone));
       diffuseColor.rgb = mix(base, mix(stone, base * 0.55, joint), detail);
-    #elif MASONRY_PATTERN == 4
+    } else if (masonryPattern == 4) {
       // Flat clay tiles in 24 cm courses: each course throws a shadow line on the one below.
       float detail = patternDetail(puv.y, 0.24);
       float joint = bondJoint(puv, vec2(0.19, 0.24), 0.013, fp, cell, cellDetail);
@@ -118,7 +119,7 @@ const patternFragment = /* glsl */ `
       vec3 tile = base * (0.82 + tone * 0.32) * mix(vec3(1.0), vec3(0.8, 0.86, 0.7), step(0.88, tone));
       tile *= mix(0.62, 1.0, smoothstep(0.0, 0.22, course));
       diffuseColor.rgb = mix(base * 0.9, mix(tile, tile * 0.7, joint), detail);
-    #elif MASONRY_PATTERN == 5
+    } else if (masonryPattern == 5) {
       // Welsh slate in 20 cm courses, staggered, with a sheen varying slate to slate.
       float detail = patternDetail(puv.y, 0.2);
       float joint = bondJoint(puv, vec2(0.3, 0.2), 0.011, fp, cell, cellDetail);
@@ -127,7 +128,7 @@ const patternFragment = /* glsl */ `
       relief = (tone * 0.005 - joint * 0.006 - course * 0.01) * detail;
       vec3 slate = base * (0.86 + tone * 0.26) * mix(0.7, 1.0, smoothstep(0.0, 0.16, course));
       diffuseColor.rgb = mix(base * 0.92, mix(slate, slate * 0.6, joint), detail);
-    #elif MASONRY_PATTERN == 6
+    } else {
       // Thatch: reed ends combed down the slope, laid in courses, weathered in patches.
       float detail = patternDetail(puv.x, 0.06);
       float reeds = surfaceNoise(vec3(puv.x * 34.0, puv.y * 1.6, 3.7)) * 0.6 + surfaceNoise(vec3(puv.x * 90.0, puv.y * 3.0, 9.1)) * 0.4;
@@ -137,21 +138,22 @@ const patternFragment = /* glsl */ `
       relief = (reeds * 0.016 - course * 0.017) * detail;
       vec3 thatch = mix(base, base * vec3(0.78, 0.8, 0.74), weathered) * mix(1.0, streak, detail);
       diffuseColor.rgb = thatch;
-    #endif
+    }
   }
 `;
 
 /**
- * Masonry weathering plus the pattern's coursing. Each pattern compiles to its
- * own program; every material using a pattern shares it.
+ * A draw covers one material, so the pattern branch is uniform across the
+ * draw. Share the lighting program across all six wall and roof finishes.
  */
 export function createMasonryPattern(pattern: MasonryPattern): MeshStandardMaterial['onBeforeCompile'] {
   return (shader, renderer) => {
     masonryWeathering(shader, renderer);
+    shader.uniforms.masonryPattern = { value: PATTERN_ID[pattern] };
     shader.vertexShader = 'varying vec3 vPatternNormal;\n' + shader.vertexShader.replace('#include <beginnormal_vertex>',
       '#include <beginnormal_vertex>\nvPatternNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', `#define MASONRY_PATTERN ${PATTERN_ID[pattern]}\n${patternGlsl}\nvoid main() {`)
+      .replace('void main() {', `${patternGlsl}\nvoid main() {`)
       // Recess the mortar and lift each tile's lip using the same filtered
       // joint widths as the colour pattern. No extra draws or shadow casters.
       .replace('#include <normal_fragment_maps>', `

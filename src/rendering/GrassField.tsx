@@ -335,7 +335,8 @@ function grassMaterial(layer: GrassLayer, spacing: number, heightInfo: { texture
           * BRDF_Lambert(diffuseColor.rgb) * vGrassParams.x * (1.0 + vGrassParams.w * 0.65);
       `);
   };
-  material.customProgramCacheKey = () => `grass-blades-v3-${layer.segments}`;
+  // Both layers use the same shader. Their blade shapes and fades are uniforms.
+  material.customProgramCacheKey = () => 'grass-blades-v3';
   return material;
 }
 

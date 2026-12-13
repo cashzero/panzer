@@ -54,7 +54,7 @@ for (const [role, value] of Object.entries(MATERIALS) as Array<[ArchitectureMate
   if (role === 'glass' || role === 'water') continue;
   const pattern = PATTERNS[role];
   value.onBeforeCompile = pattern ? createMasonryPattern(pattern) : masonryWeathering;
-  value.customProgramCacheKey = () => pattern ? `masonry-pattern-v1-${pattern}` : 'masonry-weathering-v1';
+  value.customProgramCacheKey = () => pattern ? 'masonry-pattern-v2' : 'masonry-weathering-v1';
 }
 
 interface MaterialBatch {

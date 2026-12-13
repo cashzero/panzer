@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Sky as SkyMesh } from 'three/addons/objects/Sky.js';
 import * as THREE from 'three';
@@ -86,13 +86,13 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     type: THREE.HalfFloatType, depthBuffer: false,
   }), []);
   const viewport = useMemo(() => new THREE.Vector2(), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const background = scene.background;
     scene.background = mapMode ? HAZE : skyBuffer.texture;
     return () => { scene.background = background; };
   }, [scene, skyBuffer, mapMode]);
   useEffect(() => () => skyBuffer.dispose(), [skyBuffer]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Bake the analytic sky once. No remote HDRI request or per-frame cube capture.
     // Add only on mount. A speculative render must never reparent the sky.
     sky.position.set(0, 0, 0);

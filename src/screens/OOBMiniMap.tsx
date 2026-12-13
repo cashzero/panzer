@@ -1,14 +1,63 @@
-import { useRef, useMemo, useCallback, useState, useEffect } from 'react';
+import { useRef, useMemo, useCallback, useState, useEffect, useLayoutEffect } from 'react';
 import { Canvas, useFrame, useThree, ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { Terrain } from '../Terrain';
-import { Buildings } from '../BuildingRenderer';
-import { Trees } from '../TreeRenderer';
+import { PlanningGroundMaterial } from '../rendering/GroundMaterial';
 import { MAP_COLOURS, MAP_SYMBOL, symbolScale } from '../rendering/mapSymbols';
 import { isPointNearAnyBuilding } from '../buildings';
 import { GAME_CONFIG } from '../config';
 import { useGameStore, MAP_SIZE_VALUES } from '../store';
+
+// From directly overhead only crowns and roofs are visible. Two instanced
+// draws avoid building the battle's foliage, masonry and farmyard batches.
+function MapFeatures() {
+  const trees = useGameStore((s) => s.worldTrees);
+  const buildings = useGameStore((s) => s.buildings);
+  const crowns = useRef<THREE.InstancedMesh>(null!);
+  const roofs = useRef<THREE.InstancedMesh>(null!);
+  useLayoutEffect(() => {
+    const transform = new THREE.Object3D();
+    const color = new THREE.Color();
+    trees.forEach((tree, index) => {
+      const radius = tree.scale * (tree.type === 'conifer' ? 2.3 : 3);
+      transform.position.fromArray(tree.position);
+      transform.position.y += 5 * tree.scale;
+      transform.rotation.y = tree.rotation;
+      transform.scale.setScalar(radius);
+      transform.updateMatrix();
+      crowns.current.setMatrixAt(index, transform.matrix);
+      crowns.current.setColorAt(index, color.set(tree.type === 'conifer' ? '#253925' : '#405124'));
+    });
+    buildings.forEach((building, index) => {
+      transform.position.fromArray(building.position);
+      transform.position.y += building.height;
+      transform.rotation.y = building.rotation;
+      transform.scale.set(building.width, building.roofHeight, building.depth);
+      transform.updateMatrix();
+      roofs.current.setMatrixAt(index, transform.matrix);
+      const roof = building.style?.roof;
+      roofs.current.setColorAt(index, color.set(roof === 'slate' ? '#343434' : roof === 'thatch' ? '#655036' : '#703927'));
+    });
+    for (const mesh of [crowns.current, roofs.current]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+  }, [trees, buildings]);
+  return (
+    <>
+      <instancedMesh ref={crowns} args={[undefined, undefined, trees.length]}>
+        <icosahedronGeometry />
+        <meshLambertMaterial flatShading />
+      </instancedMesh>
+      <instancedMesh ref={roofs} args={[undefined, undefined, buildings.length]}>
+        <boxGeometry />
+        <meshLambertMaterial />
+      </instancedMesh>
+    </>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /*  Unit marker: the period armour symbol, with a tick for its facing  */
@@ -25,23 +74,18 @@ function OOBMarker({ position, rotation, color, isSelected, isPlayer }: {
   isPlayer?: boolean;
 }) {
   const groupRef = useRef<THREE.Group>(null);
-  const tickRef = useRef<THREE.Group>(null);
 
   useFrame(({ camera, size }) => {
     if (!groupRef.current) return;
-    groupRef.current.position.set(position[0], 10, position[1]);
-    // Symbols stay upright on the map sheet; only the tick turns with the tank.
-    groupRef.current.rotation.set(-Math.PI / 2, 0, 0);
-    if (tickRef.current) tickRef.current.rotation.set(0, 0, Math.PI + rotation);
     groupRef.current.scale.setScalar(Math.max(0.6, symbolScale(camera, groupRef.current.position, size.height, 16)));
   });
 
   const material = <meshBasicMaterial color={color} side={THREE.DoubleSide} depthTest={false} />;
   return (
-    <group ref={groupRef} renderOrder={10}>
+    <group ref={groupRef} renderOrder={10} position={[position[0], 10, position[1]]} rotation={[-Math.PI / 2, 0, 0]}>
       <mesh geometry={MAP_SYMBOL.frame} renderOrder={10}>{material}</mesh>
       <mesh geometry={isPlayer ? MAP_SYMBOL.trackFilled : MAP_SYMBOL.track} renderOrder={10}>{material}</mesh>
-      <group ref={tickRef}>
+      <group rotation={[0, 0, Math.PI + rotation]}>
         <mesh geometry={MAP_SYMBOL.tick} renderOrder={10}>{material}</mesh>
       </group>
       {isSelected && (
@@ -98,7 +142,7 @@ function MapGrid({ size }: { size: number }) {
 /* ------------------------------------------------------------------ */
 
 function OOBMapCamera() {
-  const { camera, size } = useThree();
+  const { camera, size, invalidate } = useThree();
   const panOffset = useRef(new THREE.Vector2(0, 0));
   const zoom = useRef(1);
   const dragging = useRef(false);
@@ -111,6 +155,7 @@ function OOBMapCamera() {
       e.preventDefault();
       const delta = e.deltaY > 0 ? 1.1 : 0.9;
       zoom.current = THREE.MathUtils.clamp(zoom.current * delta, 0.2, 3);
+      invalidate();
     };
     const handleMouseDown = (e: MouseEvent) => {
       if (e.button === 2) { dragging.current = true; lastMouse.current = { x: e.clientX, y: e.clientY }; }
@@ -124,11 +169,11 @@ function OOBMapCamera() {
         panOffset.current.x -= (e.clientX - lastMouse.current.x) * scale;
         panOffset.current.y -= (e.clientY - lastMouse.current.y) * scale;
         lastMouse.current = { x: e.clientX, y: e.clientY };
+        invalidate();
       }
     };
     const handleContextMenu = (e: MouseEvent) => e.preventDefault();
 
-    const canvas = (camera as any).parent?.parentElement ?? window;
     window.addEventListener('wheel', handleWheel, { passive: false });
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mouseup', handleMouseUp);
@@ -141,7 +186,7 @@ function OOBMapCamera() {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('contextmenu', handleContextMenu);
     };
-  }, [halfSize]);
+  }, [halfSize, invalidate]);
 
   useFrame(() => {
     // Fit the whole map in the shorter side and keep squares square.
@@ -155,10 +200,11 @@ function OOBMapCamera() {
     cam.near = 0.1;
     cam.far = 2000;
     cam.position.set(panOffset.current.x, 500, panOffset.current.y);
-    cam.lookAt(panOffset.current.x, 0, panOffset.current.y);
     cam.up.set(0, 0, -1);
+    cam.lookAt(panOffset.current.x, 0, panOffset.current.y);
     cam.updateProjectionMatrix();
-  });
+    cam.updateMatrixWorld();
+  }, -1); // On-demand frames must update the camera before the grid labels and symbols.
 
   return null;
 }
@@ -264,14 +310,15 @@ export function OOBMiniMap() {
 
   return (
     <div className="planning-map" style={{ cursor: cursorStyle }}>
-      <Canvas orthographic camera={{ position: [0, 500, 0], zoom: 1 }} gl={{ antialias: true }}>
+      <Canvas frameloop="demand" orthographic camera={{ position: [0, 500, 0], zoom: 1 }} gl={{ antialias: true }}>
         {/* Flat, even light: a map should read, not model the ground. */}
         <hemisphereLight args={['#fbf6e6', '#8a8a70', 1.6]} />
         <directionalLight position={[100, 300, 50]} intensity={0.9} />
         <OOBMapCamera />
-        <Terrain groundCover="none" />
-        <Trees />
-        <Buildings clickThrough />
+        <Terrain groundCover="none">
+          <PlanningGroundMaterial />
+        </Terrain>
+        <MapFeatures />
         <MapGrid size={MAP_SIZE_VALUES[mapSize]} />
         <ClickPlane />
 
