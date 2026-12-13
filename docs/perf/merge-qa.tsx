@@ -15,7 +15,7 @@ const tankId = query.get('tank') ?? getAllTankDefs()[0].id;
 const far = query.has('far');
 const destroyed = query.has('destroyed');
 const def = getTankDef(tankId);
-const tracks = trackAppearance(def.nationality, '#b7b4a9', destroyed && def.nationality === 'USA' ? '#3a3632' : undefined);
+const tracks = trackAppearance(def.nationality, '#b7b4a9', destroyed ? '#3a3632' : undefined);
 const vec3 = (v: number[]) => v as [number, number, number];
 
 function Tank({merged}: {merged: boolean}) {

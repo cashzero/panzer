@@ -7,6 +7,10 @@ Track colour SHALL come from `trackAppearance` in `src/tanks/core/trackFinish.ts
 - **WHEN** an intact tank with nationality `USA` is rendered
 - **THEN** its shoes use the US steel, wear and dust colours and its `trackRubber` parts use the US rubber colour
 
+#### Scenario: German tank is shown
+- **WHEN** an intact tank with nationality `Germany` is rendered
+- **THEN** it uses the German palette, whose wear colour is brighter than the US one
+
 #### Scenario: Nation has no finish yet
 - **WHEN** an intact tank belongs to a nation without a defined finish
 - **THEN** its tracks keep the plain track colour supplied by the view, without layered wear and dust
@@ -48,10 +52,10 @@ The battlefield, tank selection preview and tank editor SHALL all obtain track m
 - **THEN** its tracks use the same palette as in battle
 
 ### Requirement: Track models follow the batching contract
-Both track slots SHALL contain a `continuous-track` belt. Batched shoes SHALL be one flat-shaded polyhedron per side whose id ends in `-track-shoes`, with the `track` material role and eight vertices per solid. Within each solid, corners 0, 1, 4 and 5 SHALL face the road and corners 2, 3, 6 and 7 SHALL point into the belt. Separate guide teeth SHALL use an id ending in `-guide-links`. Rubber parts SHALL use the `trackRubber` role.
+Both track slots SHALL contain a `continuous-track` belt. Shoes SHALL be batched as one flat-shaded polyhedron per side whose id ends in `-track-shoes`, with the `track` material role and eight vertices per solid. Within each solid, corners 0, 1, 4 and 5 SHALL face the road and corners 2, 3, 6 and 7 SHALL point into the belt. Separate guide teeth SHALL use an id ending in `-guide-links`. Rubber parts SHALL use the `trackRubber` role.
 
 #### Scenario: New track model is checked
-- **WHEN** a tank with batched shoes is added
+- **WHEN** a tank is added
 - **THEN** `runningGear.test.ts` finds matching belts, shoe counts and axles on both sides
-- **AND** the same test rejects a `-track-shoes` batch with the wrong role, corner order or inward-facing triangles
-- **AND** a tank whose nation has a finish is included in the track colour test
+- **AND** the same file rejects a missing `-track-shoes` batch, a wrong role or corner order, and inward-facing triangles
+- **AND** a tank whose nation has a finish is picked up by the track colour test

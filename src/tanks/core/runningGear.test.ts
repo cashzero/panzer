@@ -43,16 +43,22 @@ test('each model has matching loops, ground contact and wheel mounts on both sid
   }
 });
 
-test('US track colours survive batching and follow moving links on both sides', () => {
-  const tracks = trackAppearance('USA');
-  assert.equal(tracks.trackMat.color.getHexString(), '35342e');
-  assert.equal(tracks.trackFinish?.rubber, '#1c1c19');
-  for (const id of ['sherman', 'sherman_a2_76', 'm4a1', 'm4a3e2', 'm10']) {
+test('track colours survive batching and follow moving links on both sides', () => {
+  const nations = new Set<string>();
+  for (const dir of readdirSync(tanks, { withFileTypes: true })) {
+    if (!dir.isDirectory() || dir.name === 'core') continue;
+    const id = dir.name;
+    const { nationality } = JSON.parse(readFileSync(new URL(id + '/tank.json', tanks), 'utf8')).meta;
+    const tracks = trackAppearance(nationality);
+    const finish = tracks.trackFinish;
+    if (!finish) continue;
+    nations.add(nationality);
+    assert.equal('#' + tracks.trackMat.color.getHexString(), finish.steel);
     const {tracksLeft, tracksRight} = model(id).slots;
     for (const nodes of [tracksLeft, tracksRight]) {
       const batch = nodes.find(node => node.id.endsWith('-track-shoes'));
       assert.ok(batch?.type === 'polyhedron' && !batch.smoothShading, id);
-      const colors = shoeColors(batch, tracks.trackFinish!);
+      const colors = shoeColors(batch, finish);
       assert.equal(colors.count, batch.faces.length * 3);
       assert.ok(new Set(colors.array).size > 12, 'Wear and dust vary across the links');
       const geometry = new THREE.BufferGeometry();
@@ -71,24 +77,22 @@ test('US track colours survive batching and follow moving links on both sides', 
       const shoes = group.getObjectByName('track-shoes') as THREE.InstancedMesh;
       const attr = shoes.geometry.getAttribute('color');
       const palette = new Set(Array.from({length: attr.count}, (_, i) => new THREE.Color().fromBufferAttribute(attr, i).getHexString()));
-      assert.ok(palette.has('77746a') && palette.has('67563f'), id);
+      assert.ok(palette.has(finish.wear.slice(1)) && palette.has(finish.dust.slice(1)), id);
       gear.dispose();
     }
+    tracks.trackMat.dispose();
   }
-  tracks.trackMat.dispose();
+  assert.deepEqual([...nations].sort(), ['Germany', 'USA']);
 });
 
 test('batched shoes follow the corner order, role and winding the track finish relies on', () => {
-  const standard: string[] = [];
   for (const dir of readdirSync(tanks, { withFileTypes: true })) {
     if (!dir.isDirectory() || dir.name === 'core') continue;
     const { tracksLeft, tracksRight } = model(dir.name).slots;
     for (const nodes of [tracksLeft, tracksRight]) {
       const batch = nodes.find(node => node.id.endsWith('-track-shoes'));
-      if (!batch) continue;
-      assert.ok(batch.type === 'polyhedron' && !batch.smoothShading, dir.name);
+      assert.ok(batch?.type === 'polyhedron' && !batch.smoothShading, dir.name);
       assert.equal(batch.materialRole, 'track', dir.name);
-      if (nodes === tracksLeft) standard.push(dir.name);
       const corners = batch.vertices.map(v => new THREE.Vector3(...v));
       const volumes = new Array(corners.length / 8).fill(0);
       for (const face of batch.faces) {
@@ -111,11 +115,10 @@ test('batched shoes follow the corner order, role and winding the track finish r
       assert.ok(checked > 8, dir.name);
     }
   }
-  for (const id of ['sherman', 'm10', 'tiger', 'panzer3']) assert.ok(standard.includes(id), id);
 });
 
-test('other nations and damaged tracks retain their assigned colours', () => {
-  for (const [nation, damage] of [['Germany'], ['Soviet Union'], ['USA', '#5a1a1a'], ['USA', '#2a2622']]) {
+test('nations without a finish and damaged tracks retain their assigned colours', () => {
+  for (const [nation, damage] of [['Soviet Union'], ['USA', '#5a1a1a'], ['Germany', '#5a1a1a'], ['Germany', '#2a2622']]) {
     const tracks = trackAppearance(nation, '#24251f', damage);
     assert.equal(tracks.trackFinish, undefined);
     assert.equal('#' + tracks.trackMat.color.getHexString(), damage ?? '#24251f');

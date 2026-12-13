@@ -11,7 +11,7 @@ const output = fileURLToPath(new URL('./', import.meta.url));
 const label = process.argv[2] ?? 'after';
 const base = process.env.T34_QA_URL ?? 'http://127.0.0.1:3000';
 // Parts that must exist before the scene counts as loaded (one per slot).
-const required = ['lower-hull-tub', 'sloped-upper-hull', 'left-batched-tread-shoes', 'right-batched-tread-shoes', 'model-1943-hexagonal-turret', 'f34-barrel'];
+const required = ['lower-hull-tub', 'sloped-upper-hull', 'left-batched-track-shoes', 'right-batched-track-shoes', 'model-1943-hexagonal-turret', 'f34-barrel'];
 const browser = await chromium.launch({headless: true, ...(process.env.T34_QA_BROWSER ? {executablePath: process.env.T34_QA_BROWSER} : {channel: 'msedge'})});
 try {
   const page = await browser.newPage({viewport: {width: 1200, height: 1600}, deviceScaleFactor: 1});

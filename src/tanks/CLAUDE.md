@@ -249,7 +249,7 @@ Tracks (reference: `src/tanks/sherman/`):
 - Batch the shoes into one flat-shaded `polyhedron` per side, with an id ending in `-track-shoes` and the `track` role. Put separate guide teeth in `-guide-links`. Other id endings do not receive the finish.
 - Use eight vertices per solid. Corners 0, 1, 4 and 5 face the road; 2, 3, 6 and 7 point into the belt. The wear and dust depend on this order.
 - Use `trackRubber` for tyres and other rubber parts.
-- If the tank's nation has a finish, add its id to the colour test in `src/tanks/core/runningGear.test.ts`.
+- Run `node --import tsx --test --test-isolation=none src/tanks/core/runningGear.test.ts`. It checks the ids, role, corner order, outward winding and colours of every tank folder.
 
 Open-topped turrets (reference: `src/tanks/m10/`):
 - Make the turret shell hollow, cut an opening in the hull deck and put the recessed floor in the `hull` slot. Remove internal hull faces that would cover it.

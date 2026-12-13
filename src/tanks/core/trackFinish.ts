@@ -1,17 +1,23 @@
 import * as THREE from 'three';
 import type { PolyhedronNode } from './types';
 
-const usFinish = {
-  steel: '#35342e',
-  wear: '#77746a',
-  rubber: '#1c1c19',
-  dust: '#67563f',
+export interface TrackFinish {
+  readonly steel: string;
+  readonly wear: string;
+  readonly rubber: string;
+  readonly dust: string;
+}
+
+/** Keyed by `meta.nationality`. German belts are bare steel without
+ * rubber pads, so their road edges polish brighter than the US ones. */
+const finishes: Readonly<Record<string, TrackFinish | undefined>> = {
+  USA: {steel: '#35342e', wear: '#77746a', rubber: '#1c1c19', dust: '#67563f'},
+  Germany: {steel: '#34322e', wear: '#85827a', rubber: '#191917', dust: '#5e5749'},
 };
-export type TrackFinish = Readonly<typeof usFinish>;
 
 /** Static and moving shoes share a palette. Damage overrides the finish. */
 export function trackAppearance(nationality: string, fallback = '#4b4d46', damageColor?: string) {
-  const trackFinish = nationality === 'USA' && !damageColor ? usFinish : undefined;
+  const trackFinish = damageColor ? undefined : finishes[nationality];
   const trackMat = new THREE.MeshStandardMaterial({
     color: damageColor ?? trackFinish?.steel ?? fallback, roughness: 0.84, metalness: 0.42,
   });
