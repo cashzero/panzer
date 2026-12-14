@@ -147,3 +147,131 @@ export function planUnderstory(
   }
   return { shrubs, saplings };
 }
+
+/** Radius within which a moving tank flattens a bush or young sapling (m). */
+export const UNDERSTORY_CRUSH_RADIUS = 2.2;
+
+const UNDERSTORY_CELL = 8;
+const understoryCellKey = (ix: number, iz: number) => ix * 73856093 ^ iz * 19349663;
+
+interface UnderstoryEntry {
+  kind: 'shrub' | 'sapling';
+  index: number;
+}
+
+export interface ActiveUnderstoryState {
+  plan: UnderstoryPlan;
+  shrubCrushed: Uint8Array;
+  shrubDir: Float32Array;
+  shrubProgress: Float32Array;
+  saplingCrushed: Uint8Array;
+  saplingDir: Float32Array;
+  saplingProgress: Float32Array;
+  /** Bit-packed `(index << 1) | (kind === 'sapling' ? 1 : 0)` currently animating flat. */
+  animating: Set<number>;
+  grid: Map<number, UnderstoryEntry[]>;
+  resetVersion: number;
+}
+
+let activeUnderstory: ActiveUnderstoryState | null = null;
+
+export function setActiveUnderstory(plan: UnderstoryPlan | null): ActiveUnderstoryState | null {
+  if (!plan) {
+    activeUnderstory = null;
+    return null;
+  }
+  const grid = new Map<number, UnderstoryEntry[]>();
+  const insert = (plants: UnderstoryPlant[], kind: UnderstoryEntry['kind']) => {
+    plants.forEach((plant, index) => {
+      const key = understoryCellKey(Math.floor(plant.x / UNDERSTORY_CELL), Math.floor(plant.z / UNDERSTORY_CELL));
+      const list = grid.get(key);
+      const entry: UnderstoryEntry = { kind, index };
+      if (list) list.push(entry); else grid.set(key, [entry]);
+    });
+  };
+  insert(plan.shrubs, 'shrub');
+  insert(plan.saplings, 'sapling');
+
+  activeUnderstory = {
+    plan,
+    shrubCrushed: new Uint8Array(plan.shrubs.length),
+    shrubDir: new Float32Array(plan.shrubs.length),
+    shrubProgress: new Float32Array(plan.shrubs.length),
+    saplingCrushed: new Uint8Array(plan.saplings.length),
+    saplingDir: new Float32Array(plan.saplings.length),
+    saplingProgress: new Float32Array(plan.saplings.length),
+    animating: new Set(),
+    grid,
+    resetVersion: 0,
+  };
+  return activeUnderstory;
+}
+
+export function getActiveUnderstory(): ActiveUnderstoryState | null {
+  return activeUnderstory;
+}
+
+/** Stand every crushed bush and sapling back up for a fresh battle on the same world. */
+export function resetUnderstoryDamage() {
+  if (!activeUnderstory) return;
+  activeUnderstory.shrubCrushed.fill(0);
+  activeUnderstory.shrubProgress.fill(0);
+  activeUnderstory.saplingCrushed.fill(0);
+  activeUnderstory.saplingProgress.fill(0);
+  activeUnderstory.animating.clear();
+  activeUnderstory.resetVersion++;
+}
+
+/**
+ * Flatten any standing bushes or young saplings overlapped by a tank at `(x, z)`.
+ * Returns the centre and representative scale of plants crushed on this step, or null.
+ */
+export function crushUnderstory(
+  x: number,
+  z: number,
+  radius: number = UNDERSTORY_CRUSH_RADIUS,
+  travelX = 0,
+  travelZ = 0,
+): { x: number; z: number; scale: number } | null {
+  const state = activeUnderstory;
+  if (!state) return null;
+  const reach = Math.ceil(radius / UNDERSTORY_CELL);
+  const cx = Math.floor(x / UNDERSTORY_CELL);
+  const cz = Math.floor(z / UNDERSTORY_CELL);
+  let count = 0, sumX = 0, sumZ = 0, maxScale = 0;
+
+  for (let ix = cx - reach; ix <= cx + reach; ix++) {
+    for (let iz = cz - reach; iz <= cz + reach; iz++) {
+      const list = state.grid.get(understoryCellKey(ix, iz));
+      if (!list) continue;
+      for (const entry of list) {
+        const isSapling = entry.kind === 'sapling';
+        const crushed = isSapling ? state.saplingCrushed : state.shrubCrushed;
+        if (crushed[entry.index]) continue;
+        const plant = isSapling ? state.plan.saplings[entry.index] : state.plan.shrubs[entry.index];
+        const dx = plant.x - x;
+        const dz = plant.z - z;
+        const hitRadius = radius + (isSapling ? 0.5 : 0.45 * plant.scale);
+        if (dx * dx + dz * dz > hitRadius * hitRadius) continue;
+
+        crushed[entry.index] = 1;
+        const dirs = isSapling ? state.saplingDir : state.shrubDir;
+        const prog = isSapling ? state.saplingProgress : state.shrubProgress;
+        // Lean away from the tank centre, biased toward the tank's travel vector.
+        const pushX = dx + travelX * 1.4;
+        const pushZ = dz + travelZ * 1.4;
+        dirs[entry.index] = Math.atan2(pushX, pushZ);
+        prog[entry.index] = 0.01;
+        state.animating.add((entry.index << 1) | (isSapling ? 1 : 0));
+
+        count++;
+        sumX += plant.x;
+        sumZ += plant.z;
+        const visualScale = isSapling ? 1.05 : 0.75 + 0.35 * plant.scale;
+        if (visualScale > maxScale) maxScale = visualScale;
+      }
+    }
+  }
+
+  return count > 0 ? { x: sumX / count, z: sumZ / count, scale: maxScale } : null;
+}

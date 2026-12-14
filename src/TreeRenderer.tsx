@@ -1,11 +1,24 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { useGameStore } from './store';
 import type { TreeInstance } from './trees';
 import { buildConiferCrown, buildCrown, foliageDepthMaterial, patchFoliageMaterial } from './rendering/foliageCards';
-import { planUnderstory } from './rendering/woodland';
+import {
+  getLoadedTreeCatalog,
+  loadTreeAssetCatalog,
+  pickTreeSpecies,
+  type LoadedTreeSpecies,
+  type TreeAssetCatalog,
+  type TreePartAsset,
+} from './rendering/treeModels';
+import {
+  getActiveUnderstory,
+  planUnderstory,
+  setActiveUnderstory,
+  type UnderstoryPlant,
+} from './rendering/woodland';
 import { treeLayoutSignature } from './treeIndex';
 import { getTerrainMeshHeight } from './Terrain';
 
@@ -198,8 +211,11 @@ const coniferLeafDepthMat = foliageDepthMaterial(true);
 
 const _mat = new THREE.Matrix4();
 const _crownMat = new THREE.Matrix4();
+const _glbMat = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
+const _yawQuat = new THREE.Quaternion();
+const _tiltAxis = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _color = new THREE.Color();
@@ -224,6 +240,13 @@ const _crownSpread = new THREE.Matrix4();
 function setCrownMatrix(tree: TreeInstance, trunkMatrix: THREE.Matrix4, mat: THREE.Matrix4) {
   const spread = CROWN_SPREAD[tree.habitat];
   // Scale about the tree's own base so the crown widens without rising.
+  return mat.multiplyMatrices(trunkMatrix, _crownSpread.makeScale(spread, 1, spread));
+}
+
+function setGlbTreeMatrix(tree: TreeInstance, species: LoadedTreeSpecies, trunkMatrix: THREE.Matrix4, mat: THREE.Matrix4) {
+  const spread = species.habitatSpread[tree.habitat];
+  if (spread === 1) return mat.copy(trunkMatrix);
+  // Apply the same horizontal spread to wood and foliage so leaves stay attached to branches.
   return mat.multiplyMatrices(trunkMatrix, _crownSpread.makeScale(spread, 1, spread));
 }
 
@@ -266,6 +289,25 @@ function treeLeafColor(tree: TreeInstance) {
   return _color.setHSL(0.35 + leafVariation * 0.018, 0.1 + leafVariation * 0.055, 0.72 + leafVariation * 0.09);
 }
 
+/** Subtle per-instance variation for GLB PBR bark textures without over-darkening them. */
+function glbWoodColor(tree: TreeInstance) {
+  const v = visualNoise(tree, 12);
+  const lightness = 0.86 + v * 0.18;
+  return _color.setRGB(lightness, lightness * 0.99, lightness * 0.97);
+}
+
+/** Gentle per-instance foliage variation preserving the exported species leaf palette. */
+function glbFoliageColor(tree: TreeInstance) {
+  const v = visualNoise(tree, 21);
+  const warm = (visualNoise(tree, 41) - 0.5) * 0.08;
+  const base = 0.88 + v * 0.18;
+  return _color.setRGB(
+    THREE.MathUtils.clamp(base + warm, 0.72, 1.12),
+    THREE.MathUtils.clamp(base + warm * 0.4, 0.74, 1.12),
+    THREE.MathUtils.clamp(base - warm * 0.8, 0.7, 1.08),
+  );
+}
+
 /**
  * Trees are drawn in square chunks, so the renderer skips every chunk
  * outside the view and outside the sun's shadow box. Before this, every tree
@@ -284,6 +326,11 @@ interface TreeLayers {
   conifer: THREE.InstancedMesh | null;
 }
 
+interface SpeciesPartMesh {
+  role: TreePartAsset['role'];
+  mesh: THREE.InstancedMesh;
+}
+
 interface TreeChunk {
   min: THREE.Vector2;
   max: THREE.Vector2;
@@ -293,13 +340,23 @@ interface TreeChunk {
   detailLayers: TreeLayers;
   liteLayers: TreeLayers;
   interiorLayers: TreeLayers;
+  /** Per-species GLB instanced parts drawn in `detail` (empty when using procedural trees). */
+  detailSpecies: Map<string, SpeciesPartMesh[]>;
+  /** Optional per-species GLB instanced parts drawn in `lite` (when `liteUrl` is configured). */
+  liteSpecies: Map<string, SpeciesPartMesh[]>;
   useLite: boolean;
 }
 
 interface TreeSlot {
   chunk: number;
-  trunk: number;
-  crown: number;
+  detailSpeciesId: string | null;
+  detailSpeciesIndex: number;
+  detailTrunk: number;
+  detailCrown: number;
+  liteSpeciesId: string | null;
+  liteSpeciesIndex: number;
+  liteTrunk: number;
+  liteCrown: number;
 }
 
 // Chunks whose nearest edge is further than this (m, normalised to the 60
@@ -323,7 +380,30 @@ function layerMeshes(layers: TreeLayers) {
     .filter((mesh): mesh is THREE.InstancedMesh => mesh !== null);
 }
 
-function buildTreeChunks(trees: TreeInstance[]) {
+function makeSpeciesLayers(
+  parts: readonly TreePartAsset[],
+  count: number,
+  castWoodShadow: boolean,
+): SpeciesPartMesh[] {
+  if (count === 0) return [];
+  const out: SpeciesPartMesh[] = [];
+  for (const part of parts) {
+    const castShadow = part.role === 'foliage' ? true : castWoodShadow;
+    const mesh = makeLayer(part.geometry, part.material, count, part.depthMaterial, castShadow);
+    if (mesh) out.push({ role: part.role, mesh });
+  }
+  return out;
+}
+
+interface ChunkCounts {
+  detailProc: [number, number, number];
+  liteProc: [number, number, number];
+  interior: [number, number, number];
+  detailSpecies: Map<string, number>;
+  liteSpecies: Map<string, number>;
+}
+
+function buildTreeChunks(trees: TreeInstance[], catalog: TreeAssetCatalog) {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const tree of trees) {
     minX = Math.min(minX, tree.position[0]); maxX = Math.max(maxX, tree.position[0]);
@@ -336,52 +416,124 @@ function buildTreeChunks(trees: TreeInstance[]) {
   const chunkOf = (tree: TreeInstance) => Math.floor((tree.position[2] - minZ) / size) * columns
     + Math.floor((tree.position[0] - minX) / size);
 
-  // Count per chunk and bucket (trunks, broadleaf, conifer) first, then
-  // allocate exact-size meshes.
-  const counts = new Map<number, { outer: [number, number, number]; interior: [number, number, number] }>();
+  const speciesById = new Map<string, LoadedTreeSpecies>();
+  for (const s of catalog.deciduous) speciesById.set(s.id, s);
+  for (const s of catalog.conifer) speciesById.set(s.id, s);
+
+  // Count per chunk and bucket (procedural trunks/broadleaf/conifer + loaded GLB species)
+  // first, then allocate exact-size InstancedMeshes.
+  const counts = new Map<number, ChunkCounts>();
   const slots: TreeSlot[] = trees.map((tree) => {
     const key = chunkOf(tree);
     let entry = counts.get(key);
-    if (!entry) { entry = { outer: [0, 0, 0], interior: [0, 0, 0] }; counts.set(key, entry); }
-    const bucket = tree.interior ? entry.interior : entry.outer;
-    const trunk = bucket[0]++;
-    const crown = tree.type === 'deciduous' ? bucket[1]++ : bucket[2]++;
-    return { chunk: key, trunk, crown };
+    if (!entry) {
+      entry = {
+        detailProc: [0, 0, 0],
+        liteProc: [0, 0, 0],
+        interior: [0, 0, 0],
+        detailSpecies: new Map(),
+        liteSpecies: new Map(),
+      };
+      counts.set(key, entry);
+    }
+    if (tree.interior) {
+      const trunk = entry.interior[0]++;
+      const crown = tree.type === 'deciduous' ? entry.interior[1]++ : entry.interior[2]++;
+      return {
+        chunk: key,
+        detailSpeciesId: null, detailSpeciesIndex: -1, detailTrunk: -1, detailCrown: -1,
+        liteSpeciesId: null, liteSpeciesIndex: -1, liteTrunk: trunk, liteCrown: crown,
+      };
+    }
+
+    const species = pickTreeSpecies(tree, catalog, visualNoise(tree, 53));
+    let detailSpeciesId: string | null = null;
+    let detailSpeciesIndex = -1;
+    let detailTrunk = -1;
+    let detailCrown = -1;
+    if (species) {
+      detailSpeciesId = species.id;
+      detailSpeciesIndex = entry.detailSpecies.get(species.id) ?? 0;
+      entry.detailSpecies.set(species.id, detailSpeciesIndex + 1);
+    } else {
+      detailTrunk = entry.detailProc[0]++;
+      detailCrown = tree.type === 'deciduous' ? entry.detailProc[1]++ : entry.detailProc[2]++;
+    }
+
+    let liteSpeciesId: string | null = null;
+    let liteSpeciesIndex = -1;
+    let liteTrunk = -1;
+    let liteCrown = -1;
+    if (species?.lite) {
+      liteSpeciesId = species.id;
+      liteSpeciesIndex = entry.liteSpecies.get(species.id) ?? 0;
+      entry.liteSpecies.set(species.id, liteSpeciesIndex + 1);
+    } else {
+      liteTrunk = entry.liteProc[0]++;
+      liteCrown = tree.type === 'deciduous' ? entry.liteProc[1]++ : entry.liteProc[2]++;
+    }
+
+    return {
+      chunk: key,
+      detailSpeciesId, detailSpeciesIndex, detailTrunk, detailCrown,
+      liteSpeciesId, liteSpeciesIndex, liteTrunk, liteCrown,
+    };
   });
 
   const chunkByKey = new Map<number, TreeChunk>();
-  const group = (layers: TreeLayers) => {
+  const group = (layers: TreeLayers, speciesMap?: Map<string, SpeciesPartMesh[]>) => {
     const g = new THREE.Group();
     layerMeshes(layers).forEach((mesh) => g.add(mesh));
+    if (speciesMap) {
+      for (const parts of speciesMap.values()) {
+        for (const part of parts) g.add(part.mesh);
+      }
+    }
     return g;
   };
-  for (const [key, { outer, interior }] of counts) {
+
+  for (const [key, entry] of counts) {
     const cx = key % columns, cz = Math.floor(key / columns);
     const detailLayers: TreeLayers = {
-      trunk: makeLayer(trunkGeo, trunkMat, outer[0], null, true),
-      branches: makeLayer(deciduousBranchGeo, trunkMat, outer[1], null, true),
-      deciduous: makeLayer(deciduousCanopyGeo, deciduousLeafMat, outer[1], deciduousLeafDepthMat, true),
-      conifer: makeLayer(coniferCanopyGeo, coniferLeafMat, outer[2], coniferLeafDepthMat, true),
+      trunk: makeLayer(trunkGeo, trunkMat, entry.detailProc[0], null, true),
+      branches: makeLayer(deciduousBranchGeo, trunkMat, entry.detailProc[1], null, true),
+      deciduous: makeLayer(deciduousCanopyGeo, deciduousLeafMat, entry.detailProc[1], deciduousLeafDepthMat, true),
+      conifer: makeLayer(coniferCanopyGeo, coniferLeafMat, entry.detailProc[2], coniferLeafDepthMat, true),
     };
     const liteLayers: TreeLayers = {
-      trunk: makeLayer(trunkGeo, trunkMat, outer[0], null, false),
+      trunk: makeLayer(trunkGeo, trunkMat, entry.liteProc[0], null, false),
       branches: null,
       // Far crowns still shade the ground: only the far sun cascade, redrawn
       // every fourth frame, ever reaches them.
-      deciduous: makeLayer(deciduousLiteGeo, deciduousLeafMat, outer[1], deciduousLeafDepthMat, true),
-      conifer: makeLayer(coniferLiteGeo, coniferLeafMat, outer[2], coniferLeafDepthMat, true),
+      deciduous: makeLayer(deciduousLiteGeo, deciduousLeafMat, entry.liteProc[1], deciduousLeafDepthMat, true),
+      conifer: makeLayer(coniferLiteGeo, coniferLeafMat, entry.liteProc[2], coniferLeafDepthMat, true),
     };
     const interiorLayers: TreeLayers = {
-      trunk: makeLayer(trunkGeo, trunkMat, interior[0], null, false),
+      trunk: makeLayer(trunkGeo, trunkMat, entry.interior[0], null, false),
       branches: null,
-      deciduous: makeLayer(deciduousLiteGeo, deciduousLeafMat, interior[1], null, false),
-      conifer: makeLayer(coniferLiteGeo, coniferLeafMat, interior[2], null, false),
+      deciduous: makeLayer(deciduousLiteGeo, deciduousLeafMat, entry.interior[1], null, false),
+      conifer: makeLayer(coniferLiteGeo, coniferLeafMat, entry.interior[2], null, false),
     };
+
+    const detailSpecies = new Map<string, SpeciesPartMesh[]>();
+    for (const [speciesId, count] of entry.detailSpecies) {
+      const species = speciesById.get(speciesId);
+      if (species) detailSpecies.set(speciesId, makeSpeciesLayers(species.detail, count, true));
+    }
+    const liteSpecies = new Map<string, SpeciesPartMesh[]>();
+    for (const [speciesId, count] of entry.liteSpecies) {
+      const species = speciesById.get(speciesId);
+      if (species?.lite) liteSpecies.set(speciesId, makeSpeciesLayers(species.lite, count, false));
+    }
+
     const chunk: TreeChunk = {
       min: new THREE.Vector2(minX + cx * size, minZ + cz * size),
       max: new THREE.Vector2(minX + (cx + 1) * size, minZ + (cz + 1) * size),
-      detail: group(detailLayers), lite: group(liteLayers), interior: group(interiorLayers),
+      detail: group(detailLayers, detailSpecies),
+      lite: group(liteLayers, liteSpecies),
+      interior: group(interiorLayers),
       detailLayers, liteLayers, interiorLayers,
+      detailSpecies, liteSpecies,
       useLite: false,
     };
     chunk.lite.visible = false;
@@ -392,10 +544,35 @@ function buildTreeChunks(trees: TreeInstance[]) {
   trees.forEach((tree, index) => {
     const slot = slots[index];
     const chunk = chunkByKey.get(slot.chunk)!;
-    for (const layers of tree.interior ? [chunk.interiorLayers] : [chunk.detailLayers, chunk.liteLayers]) {
-      layers.trunk?.setColorAt(slot.trunk, treeTrunkColor(tree));
-      if (tree.type === 'deciduous') layers.branches?.setColorAt(slot.crown, _color);
-      (tree.type === 'deciduous' ? layers.deciduous : layers.conifer)?.setColorAt(slot.crown, treeLeafColor(tree));
+    if (tree.interior) {
+      chunk.interiorLayers.trunk?.setColorAt(slot.liteTrunk, treeTrunkColor(tree));
+      (tree.type === 'deciduous' ? chunk.interiorLayers.deciduous : chunk.interiorLayers.conifer)?.setColorAt(slot.liteCrown, treeLeafColor(tree));
+      return;
+    }
+
+    if (slot.detailSpeciesId) {
+      const parts = chunk.detailSpecies.get(slot.detailSpeciesId);
+      if (parts) {
+        for (const part of parts) {
+          part.mesh.setColorAt(slot.detailSpeciesIndex, part.role === 'wood' ? glbWoodColor(tree) : glbFoliageColor(tree));
+        }
+      }
+    } else {
+      chunk.detailLayers.trunk?.setColorAt(slot.detailTrunk, treeTrunkColor(tree));
+      if (tree.type === 'deciduous') chunk.detailLayers.branches?.setColorAt(slot.detailCrown, _color);
+      (tree.type === 'deciduous' ? chunk.detailLayers.deciduous : chunk.detailLayers.conifer)?.setColorAt(slot.detailCrown, treeLeafColor(tree));
+    }
+
+    if (slot.liteSpeciesId) {
+      const parts = chunk.liteSpecies.get(slot.liteSpeciesId);
+      if (parts) {
+        for (const part of parts) {
+          part.mesh.setColorAt(slot.liteSpeciesIndex, part.role === 'wood' ? glbWoodColor(tree) : glbFoliageColor(tree));
+        }
+      }
+    } else {
+      chunk.liteLayers.trunk?.setColorAt(slot.liteTrunk, treeTrunkColor(tree));
+      (tree.type === 'deciduous' ? chunk.liteLayers.deciduous : chunk.liteLayers.conifer)?.setColorAt(slot.liteCrown, treeLeafColor(tree));
     }
   });
   const chunks = [...chunkByKey.values()];
@@ -403,32 +580,99 @@ function buildTreeChunks(trees: TreeInstance[]) {
   // anywhere else would move them out of any earlier root.
   const root = new THREE.Group();
   for (const chunk of chunks) root.add(chunk.detail, chunk.lite, chunk.interior);
-  return { chunks, chunkByKey, slots, root };
+  return { chunks, chunkByKey, slots, speciesById, root };
 }
 
 /** Write one tree's matrices into its chunk, collecting the meshes touched. */
-function writeTree(tree: TreeInstance, slot: TreeSlot, chunk: TreeChunk, touched: Set<THREE.InstancedMesh>) {
+function writeTree(
+  tree: TreeInstance,
+  slot: TreeSlot,
+  chunk: TreeChunk,
+  speciesById: Map<string, LoadedTreeSpecies>,
+  touched: Set<THREE.InstancedMesh>,
+) {
   setTreeMatrix(tree, _mat);
-  setCrownMatrix(tree, _mat, _crownMat);
-  for (const layers of tree.interior ? [chunk.interiorLayers] : [chunk.detailLayers, chunk.liteLayers]) {
-    const crown = tree.type === 'deciduous' ? layers.deciduous : layers.conifer;
-    const branches = tree.type === 'deciduous' ? layers.branches : null;
-    layers.trunk?.setMatrixAt(slot.trunk, _mat);
-    branches?.setMatrixAt(slot.crown, _mat);
-    crown?.setMatrixAt(slot.crown, _crownMat);
-    for (const mesh of [layers.trunk, branches, crown]) if (mesh) touched.add(mesh);
+  if (tree.interior) {
+    setCrownMatrix(tree, _mat, _crownMat);
+    const crown = tree.type === 'deciduous' ? chunk.interiorLayers.deciduous : chunk.interiorLayers.conifer;
+    chunk.interiorLayers.trunk?.setMatrixAt(slot.liteTrunk, _mat);
+    crown?.setMatrixAt(slot.liteCrown, _crownMat);
+    if (chunk.interiorLayers.trunk) touched.add(chunk.interiorLayers.trunk);
+    if (crown) touched.add(crown);
+    return;
+  }
+
+  let crownReady = false;
+  const ensureCrownMat = () => {
+    if (!crownReady) {
+      setCrownMatrix(tree, _mat, _crownMat);
+      crownReady = true;
+    }
+    return _crownMat;
+  };
+
+  if (slot.detailSpeciesId) {
+    const species = speciesById.get(slot.detailSpeciesId);
+    const parts = chunk.detailSpecies.get(slot.detailSpeciesId);
+    if (species && parts) {
+      setGlbTreeMatrix(tree, species, _mat, _glbMat);
+      for (const part of parts) {
+        part.mesh.setMatrixAt(slot.detailSpeciesIndex, _glbMat);
+        touched.add(part.mesh);
+      }
+    }
+  } else {
+    const crown = tree.type === 'deciduous' ? chunk.detailLayers.deciduous : chunk.detailLayers.conifer;
+    const branches = tree.type === 'deciduous' ? chunk.detailLayers.branches : null;
+    chunk.detailLayers.trunk?.setMatrixAt(slot.detailTrunk, _mat);
+    branches?.setMatrixAt(slot.detailCrown, _mat);
+    crown?.setMatrixAt(slot.detailCrown, ensureCrownMat());
+    for (const mesh of [chunk.detailLayers.trunk, branches, crown]) if (mesh) touched.add(mesh);
+  }
+
+  if (slot.liteSpeciesId) {
+    const species = speciesById.get(slot.liteSpeciesId);
+    const parts = chunk.liteSpecies.get(slot.liteSpeciesId);
+    if (species && parts) {
+      setGlbTreeMatrix(tree, species, _mat, _glbMat);
+      for (const part of parts) {
+        part.mesh.setMatrixAt(slot.liteSpeciesIndex, _glbMat);
+        touched.add(part.mesh);
+      }
+    }
+  } else {
+    const crown = tree.type === 'deciduous' ? chunk.liteLayers.deciduous : chunk.liteLayers.conifer;
+    chunk.liteLayers.trunk?.setMatrixAt(slot.liteTrunk, _mat);
+    crown?.setMatrixAt(slot.liteCrown, ensureCrownMat());
+    if (chunk.liteLayers.trunk) touched.add(chunk.liteLayers.trunk);
+    if (crown) touched.add(crown);
   }
 }
 
 export function Trees() {
   const trees = useGameStore((state) => state.trees);
+  const [catalog, setCatalog] = useState<TreeAssetCatalog>(getLoadedTreeCatalog);
+  useEffect(() => {
+    let alive = true;
+    void loadTreeAssetCatalog().then((loaded) => {
+      if (!alive) return;
+      if (loaded.deciduous.length > 0 || loaded.conifer.length > 0) setCatalog(loaded);
+    });
+    return () => { alive = false; };
+  }, []);
+
   // Knockdowns replace the tree array without moving trees: key on the layout.
   const layout = treeLayoutSignature(trees);
-  const built = useMemo(() => buildTreeChunks(useGameStore.getState().trees), [layout]);
+  const built = useMemo(() => buildTreeChunks(useGameStore.getState().trees, catalog), [layout, catalog]);
   useEffect(() => () => {
     for (const chunk of built.chunks) {
       for (const layers of [chunk.detailLayers, chunk.liteLayers, chunk.interiorLayers]) {
         layerMeshes(layers).forEach((mesh) => mesh.dispose());
+      }
+      for (const speciesMap of [chunk.detailSpecies, chunk.liteSpecies]) {
+        for (const parts of speciesMap.values()) {
+          for (const part of parts) part.mesh.dispose();
+        }
       }
     }
   }, [built]);
@@ -449,7 +693,7 @@ export function Trees() {
         const tree = currentTrees[index];
         if (!fresh && previous && previous[index] === tree) continue;
         const slot = built.slots[index];
-        writeTree(tree, slot, built.chunkByKey.get(slot.chunk)!, touched);
+        writeTree(tree, slot, built.chunkByKey.get(slot.chunk)!, built.speciesById, touched);
       }
       for (const mesh of touched) {
         mesh.instanceMatrix.needsUpdate = true;
@@ -494,7 +738,48 @@ export function Trees() {
 /** Lowest foliage on the spruce crown, in model units; saplings sink to it. */
 const CONIFER_CROWN_BASE = 2.4;
 
-/** Scrub and young spruce under the woods and along the rows (visual only). */
+function writeUnderstoryPlant(
+  mesh: THREE.InstancedMesh,
+  index: number,
+  plant: UnderstoryPlant,
+  isSapling: boolean,
+  progress: number,
+  dir: number,
+) {
+  const sink = isSapling ? CONIFER_CROWN_BASE : 0.05;
+  const baseY = getTerrainMeshHeight(plant.x, plant.z);
+  const baseScaleY = plant.scale * (0.85 + plant.shade * 0.3);
+  const t = progress > 0 ? 1 - (1 - progress) * (1 - progress) : 0;
+
+  _yawQuat.setFromAxisAngle(_up, plant.rotation);
+  if (t > 0) {
+    _tiltAxis.set(Math.cos(dir), 0, -Math.sin(dir));
+    _quat.setFromAxisAngle(_tiltAxis, t * (isSapling ? 1.25 : 1.05)).multiply(_yawQuat);
+  } else {
+    _quat.copy(_yawQuat);
+  }
+
+  const spreadXZ = 1 + 0.14 * t;
+  const squashY = 1 - 0.68 * t;
+  const extraSink = (isSapling ? 0.35 : 0.14) * t;
+  _pos.set(plant.x, baseY - sink * plant.scale * squashY - extraSink, plant.z);
+  _scale.set(plant.scale * spreadXZ, baseScaleY * squashY, plant.scale * spreadXZ);
+  mesh.setMatrixAt(index, _mat.compose(_pos, _quat, _scale));
+
+  if (isSapling) {
+    _color.setHSL(0.33 + plant.shade * 0.03, 0.12, 0.7 + plant.shade * 0.08);
+  } else {
+    _color.setHSL(0.19 + plant.shade * 0.06, 0.14 + plant.shade * 0.06, 0.62 + plant.shade * 0.12);
+  }
+  if (t > 0) {
+    _color.r *= 1 - 0.2 * t;
+    _color.g *= 1 - 0.25 * t;
+    _color.b *= 1 - 0.28 * t;
+  }
+  mesh.setColorAt(index, _color);
+}
+
+/** Scrub and young spruce under the woods and along the rows. Tanks flatten them as they drive through. */
 export function Understory() {
   const trees = useGameStore((state) => state.trees);
   const roadNetwork = useGameStore((state) => state.roadNetwork);
@@ -502,29 +787,85 @@ export function Understory() {
   const farmlands = useGameStore((state) => state.farmlands);
   // Knockdowns replace the tree array without moving trees: key on the layout.
   const layout = treeLayoutSignature(trees);
-  const meshes = useMemo(() => {
+  const built = useMemo(() => {
     const plan = planUnderstory(useGameStore.getState().trees, roadNetwork, buildings, farmlands, useGameStore.getState().yards);
     const shrubs = new THREE.InstancedMesh(shrubGeo, deciduousLeafMat, Math.max(1, plan.shrubs.length));
     const saplings = new THREE.InstancedMesh(coniferCanopyGeo, coniferLeafMat, Math.max(1, plan.saplings.length));
     shrubs.customDepthMaterial = deciduousLeafDepthMat;
     saplings.customDepthMaterial = coniferLeafDepthMat;
-    const place = (mesh: THREE.InstancedMesh, plants: typeof plan.shrubs, sink: number, tint: (shade: number) => void) => {
-      plants.forEach((plant, index) => {
-        _pos.set(plant.x, getTerrainMeshHeight(plant.x, plant.z) - sink * plant.scale, plant.z);
-        _quat.setFromAxisAngle(_up, plant.rotation);
-        _scale.set(plant.scale, plant.scale * (0.85 + plant.shade * 0.3), plant.scale);
-        mesh.setMatrixAt(index, _mat.compose(_pos, _quat, _scale));
-        tint(plant.shade);
-        mesh.setColorAt(index, _color);
-      });
+    const populate = (mesh: THREE.InstancedMesh, plants: UnderstoryPlant[], isSapling: boolean) => {
+      plants.forEach((plant, index) => writeUnderstoryPlant(mesh, index, plant, isSapling, 0, 0));
       mesh.count = plants.length;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
     };
-    place(shrubs, plan.shrubs, 0.05, (shade) => _color.setHSL(0.19 + shade * 0.06, 0.14 + shade * 0.06, 0.62 + shade * 0.12));
-    place(saplings, plan.saplings, CONIFER_CROWN_BASE, (shade) => _color.setHSL(0.33 + shade * 0.03, 0.12, 0.7 + shade * 0.08));
-    return [shrubs, saplings];
+    populate(shrubs, plan.shrubs, false);
+    populate(saplings, plan.saplings, true);
+    return { plan, shrubs, saplings };
   }, [layout, roadNetwork, buildings, farmlands]);
-  useEffect(() => () => meshes.forEach((mesh) => mesh.dispose()), [meshes]);
-  return <>{meshes.map((mesh) => <primitive key={mesh.uuid} object={mesh} />)}</>;
+
+  const seenResetVersion = useRef(0);
+  useEffect(() => {
+    const state = setActiveUnderstory(built.plan);
+    seenResetVersion.current = state?.resetVersion ?? 0;
+    return () => {
+      if (getActiveUnderstory()?.plan === built.plan) setActiveUnderstory(null);
+      built.shrubs.dispose();
+      built.saplings.dispose();
+    };
+  }, [built]);
+
+  useFrame((_, delta) => {
+    const state = getActiveUnderstory();
+    if (!state || state.plan !== built.plan) return;
+
+    if (state.resetVersion !== seenResetVersion.current) {
+      seenResetVersion.current = state.resetVersion;
+      built.plan.shrubs.forEach((plant, index) => writeUnderstoryPlant(built.shrubs, index, plant, false, 0, 0));
+      built.plan.saplings.forEach((plant, index) => writeUnderstoryPlant(built.saplings, index, plant, true, 0, 0));
+      built.shrubs.instanceMatrix.needsUpdate = true;
+      if (built.shrubs.instanceColor) built.shrubs.instanceColor.needsUpdate = true;
+      built.saplings.instanceMatrix.needsUpdate = true;
+      if (built.saplings.instanceColor) built.saplings.instanceColor.needsUpdate = true;
+      return;
+    }
+
+    if (state.animating.size === 0) return;
+    let touchedShrubs = false;
+    let touchedSaplings = false;
+    const step = Math.min(delta, 0.05) * 3.2;
+
+    for (const packed of [...state.animating]) {
+      const isSapling = (packed & 1) === 1;
+      const index = packed >> 1;
+      const progArr = isSapling ? state.saplingProgress : state.shrubProgress;
+      const dirArr = isSapling ? state.saplingDir : state.shrubDir;
+      const next = Math.min(1, progArr[index] + step);
+      progArr[index] = next;
+      if (isSapling) {
+        writeUnderstoryPlant(built.saplings, index, built.plan.saplings[index], true, next, dirArr[index]);
+        touchedSaplings = true;
+      } else {
+        writeUnderstoryPlant(built.shrubs, index, built.plan.shrubs[index], false, next, dirArr[index]);
+        touchedShrubs = true;
+      }
+      if (next >= 1) state.animating.delete(packed);
+    }
+
+    if (touchedShrubs) {
+      built.shrubs.instanceMatrix.needsUpdate = true;
+      if (built.shrubs.instanceColor) built.shrubs.instanceColor.needsUpdate = true;
+    }
+    if (touchedSaplings) {
+      built.saplings.instanceMatrix.needsUpdate = true;
+      if (built.saplings.instanceColor) built.saplings.instanceColor.needsUpdate = true;
+    }
+  });
+
+  return (
+    <>
+      <primitive object={built.shrubs} />
+      <primitive object={built.saplings} />
+    </>
+  );
 }

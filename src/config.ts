@@ -282,7 +282,8 @@ export const GAME_CONFIG = {
       spawnInterval: 120,   // ms between flame tongues
     },
     tree_hit: { lifetime: 800, color: '#8b6914', size: 2, expand: true },
-    hedge_crush: { lifetime: 900, color: '#4a6a2a', size: 1.2, expand: true },
+    hedge_crush: { lifetime: 1500, color: '#4a6a2a', size: 1.4, expand: true },
+    building_scrape: { lifetime: 1100, color: '#9c8f7a', size: 1.3, expand: true },
     default: { lifetime: 500, color: '#ffffff', size: 1, expand: true },
   },
 };

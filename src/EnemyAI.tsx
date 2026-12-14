@@ -5,7 +5,7 @@ import { useRef } from 'react';
 import { GAME_CONFIG } from './config';
 import { getTerrainHeight } from './Terrain';
 import { steerDirectionAroundBuildings } from './buildings';
-import { chooseAvoidanceDirection, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
+import { chooseAvoidanceDirection, dampVelocityOnBuildingHit, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
 import { getTankDef } from './tanks/registry';
 import { computeAiMovement, computeRide } from './tankPhysics';
 import { computeMuzzleAndDirection, applyDispersion } from './firing';
@@ -367,16 +367,34 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
         command = steerTracks(tank.rotation, tank.rotation + Math.PI + 0.6, def.maxReverseSpeed, def.trackWidth, true);
       }
 
-      const { position: newPos, rotation: newRot, forwardSpeed, leftSpeed, rightSpeed } =
-        computeAiMovement(tank, def, command, delta);
+      const aiMove = computeAiMovement(tank, def, command, delta);
+      const newPos = aiMove.position;
+      const newRot = aiMove.rotation;
+      let forwardSpeed = aiMove.forwardSpeed;
+      let leftSpeed = aiMove.leftSpeed;
+      let rightSpeed = aiMove.rightSpeed;
 
-      // Snap to terrain
-      newPos.y = getTerrainHeight(newPos.x, newPos.z);
-
-      // Tank-tank collision
+      // Tank-tank, building OBB, and forest collisions
       resolveTankCollision(tank.id, newPos, allTanks);
-      resolveBuildingCollision(newPos, buildings);
+      const buildingHit = resolveBuildingCollision(newPos, buildings, newRot, def);
+      if (buildingHit.hit) {
+        const response = dampVelocityOnBuildingHit(buildingHit, newRot, forwardSpeed, leftSpeed, rightSpeed, delta);
+        forwardSpeed = response.forwardSpeed;
+        leftSpeed = response.leftSpeed;
+        rightSpeed = response.rightSpeed;
+        if (response.impactSpeed > 2.2) {
+          useGameStore.getState().spawnParticle(
+            'building_scrape',
+            new THREE.Vector3(buildingHit.contactX, getTerrainHeight(buildingHit.contactX, buildingHit.contactZ) + 1.15, buildingHit.contactZ),
+            new THREE.Vector3(buildingHit.normalX, 0.35, buildingHit.normalZ),
+            Math.min(1.1, 0.45 + response.impactSpeed * 0.07),
+          );
+        }
+      }
       resolveForestCollision(newPos);
+
+      // Snap to terrain after collision push-out so Y matches the resolved ground.
+      newPos.y = getTerrainHeight(newPos.x, newPos.z);
 
       // Tree collision
       const treeResult = resolveTreeCollision(newPos, forwardSpeed, trees);
@@ -387,9 +405,16 @@ export function ForceAI({ force }: { force: AutonomousForce }) {
         useGameStore.getState().updateTree(idx, { fallen: true, fallDirection: fallDir, fallProgress: 0.01 });
         useGameStore.getState().spawnParticle('tree_hit', new THREE.Vector3(tree.position[0], tree.position[1] + 2, tree.position[2]), new THREE.Vector3(0, 1, 0));
       }
-      const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed);
+      const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed, newRot);
       if (hedgeBreak) {
-        useGameStore.getState().spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
+        const dirSign = forwardSpeed >= 0 ? 1 : -1;
+        const crushScale = Math.min(1.4, (0.85 + Math.abs(forwardSpeed) * 0.045) * hedgeBreak.scale);
+        useGameStore.getState().spawnParticle(
+          'hedge_crush',
+          new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 1.1, hedgeBreak.z),
+          new THREE.Vector3(Math.sin(newRot) * dirSign * 0.35, 1, Math.cos(newRot) * dirSign * 0.35),
+          crushScale,
+        );
       }
 
       const { ride, pitch, roll } = computeRide(tank, def, newPos, newRot, forwardSpeed, delta);

@@ -5,7 +5,7 @@ import { useRef } from 'react';
 import { GAME_CONFIG } from './config';
 import { getTerrainHeight } from './Terrain';
 import { steerDirectionAroundBuildings, type BuildingInstance } from './buildings';
-import { chooseAvoidanceDirection, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
+import { chooseAvoidanceDirection, dampVelocityOnBuildingHit, resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
 import { getTankDef } from './tanks/registry';
 import { computeAiMovement, computeRide } from './tankPhysics';
 import { computeMuzzleAndDirection, applyDispersion } from './firing';
@@ -250,14 +250,32 @@ export function AllyAI() {
         command = computeFireFromPositionMovement(ally, engagementTarget, allyDef, steering);
       }
 
-      const { position: newPos, rotation: newRot, forwardSpeed, leftSpeed, rightSpeed } =
-        computeAiMovement(ally, allyDef, command, delta);
-      newPos.y = getTerrainHeight(newPos.x, newPos.z);
+      const allyMove = computeAiMovement(ally, allyDef, command, delta);
+      const newPos = allyMove.position;
+      const newRot = allyMove.rotation;
+      let forwardSpeed = allyMove.forwardSpeed;
+      let leftSpeed = allyMove.leftSpeed;
+      let rightSpeed = allyMove.rightSpeed;
 
-      // Collision with all tanks
+      // Collision with all tanks, building OBBs, and forests
       resolveTankCollision(ally.id, newPos, allTanks);
-      resolveBuildingCollision(newPos, useGameStore.getState().buildings);
+      const buildingHit = resolveBuildingCollision(newPos, useGameStore.getState().buildings, newRot, allyDef);
+      if (buildingHit.hit) {
+        const response = dampVelocityOnBuildingHit(buildingHit, newRot, forwardSpeed, leftSpeed, rightSpeed, delta);
+        forwardSpeed = response.forwardSpeed;
+        leftSpeed = response.leftSpeed;
+        rightSpeed = response.rightSpeed;
+        if (response.impactSpeed > 2.2) {
+          spawnParticle(
+            'building_scrape',
+            new THREE.Vector3(buildingHit.contactX, getTerrainHeight(buildingHit.contactX, buildingHit.contactZ) + 1.15, buildingHit.contactZ),
+            new THREE.Vector3(buildingHit.normalX, 0.35, buildingHit.normalZ),
+            Math.min(1.1, 0.45 + response.impactSpeed * 0.07),
+          );
+        }
+      }
       resolveForestCollision(newPos);
+      newPos.y = getTerrainHeight(newPos.x, newPos.z);
 
       // Tree collision
       const treeResult = resolveTreeCollision(newPos, forwardSpeed, trees);
@@ -268,9 +286,16 @@ export function AllyAI() {
         updateTree(idx, { fallen: true, fallDirection: fallDir, fallProgress: 0.01 });
         spawnParticle('tree_hit', new THREE.Vector3(tree.position[0], tree.position[1] + 2, tree.position[2]), new THREE.Vector3(0, 1, 0));
       }
-      const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed);
+      const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed, newRot);
       if (hedgeBreak) {
-        spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
+        const dirSign = forwardSpeed >= 0 ? 1 : -1;
+        const crushScale = Math.min(1.4, (0.85 + Math.abs(forwardSpeed) * 0.045) * hedgeBreak.scale);
+        spawnParticle(
+          'hedge_crush',
+          new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 1.1, hedgeBreak.z),
+          new THREE.Vector3(Math.sin(newRot) * dirSign * 0.35, 1, Math.cos(newRot) * dirSign * 0.35),
+          crushScale,
+        );
       }
 
       const { ride, pitch, roll } = computeRide(ally, allyDef, newPos, newRot, forwardSpeed, delta);

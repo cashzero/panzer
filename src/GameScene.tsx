@@ -19,7 +19,7 @@ import { useGameStore, AmmoType, playerReloadStartedAt } from './store';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_CONFIG } from './config';
 import { getTerrainHeight } from './Terrain';
-import { resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, resolveForestCollision, resolveHedgeCrush } from './collision';
+import { resolveTankCollision, resolveTreeCollision, resolveBuildingCollision, dampVelocityOnBuildingHit, resolveForestCollision, resolveHedgeCrush } from './collision';
 import { BattleMapGrid, MapCameraController } from './MapMode';
 import { MapMarker } from './MapMarker';
 import { getTankDef } from './tanks/registry';
@@ -212,6 +212,7 @@ function PlayerController() {
   const [reducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)'));
   // How long the gun has been laid on the held left-button aim and not moving.
   const gunSettledFor = useRef(0);
+  const lastWallImpactAt = useRef(0);
 
   useFrame((state, frameDelta) => {
     // A long frame (tab switch, hitch) is simulated as a short one instead of teleporting the tank.
@@ -270,13 +271,14 @@ function PlayerController() {
       });
     }
 
-    const leftSpeed = trackSpeeds.left;
-    const rightSpeed = trackSpeeds.right;
+    let leftSpeed = trackSpeeds.left;
+    let rightSpeed = trackSpeeds.right;
 
     // Calculate tank movement from track speeds
     const movement = computeTrackMovement(leftSpeed, rightSpeed, player.position, player.rotation, delta, gauge,
       playerDef.turnRateLimit, trackDestroyed.left && trackDestroyed.right ? 0 : hullYawRate.current, playerDef.rotationalInertia);
-    const { forwardSpeed, rotationSpeed } = movement;
+    let forwardSpeed = movement.forwardSpeed;
+    const { rotationSpeed } = movement;
     hullYawRate.current = rotationSpeed;
     let newRot = movement.rotation;
     let newPos = movement.position;
@@ -285,14 +287,33 @@ function PlayerController() {
     const rotDelta = newRot - player.rotation;
     input.cameraYaw.current -= rotDelta;
 
-    // Snap to terrain
-    newPos.y = getTerrainHeight(newPos.x, newPos.z);
-
-    // Tank-tank collision
+    // Tank-tank, building OBB, and forest collisions
     const allTanks = [player, ...useGameStore.getState().enemies, ...useGameStore.getState().allies];
     resolveTankCollision('player', newPos, allTanks);
-    resolveBuildingCollision(newPos, useGameStore.getState().buildings);
+    const buildingHit = resolveBuildingCollision(newPos, useGameStore.getState().buildings, newRot, playerDef);
+    if (buildingHit.hit) {
+      const response = dampVelocityOnBuildingHit(buildingHit, newRot, forwardSpeed, leftSpeed, rightSpeed, delta);
+      forwardSpeed = response.forwardSpeed;
+      leftSpeed = response.leftSpeed;
+      rightSpeed = response.rightSpeed;
+      const impactNow = performance.now();
+      if (response.impactSpeed > 1.2 && impactNow - lastWallImpactAt.current > 280) {
+        lastWallImpactAt.current = impactNow;
+        if (response.impactSpeed > 1.8) {
+          useGameStore.getState().triggerCameraShake(Math.min(0.32, response.impactSpeed * 0.032));
+        }
+        useGameStore.getState().spawnParticle(
+          'building_scrape',
+          new THREE.Vector3(buildingHit.contactX, getTerrainHeight(buildingHit.contactX, buildingHit.contactZ) + 1.15, buildingHit.contactZ),
+          new THREE.Vector3(buildingHit.normalX, 0.35, buildingHit.normalZ),
+          Math.min(1.25, 0.5 + response.impactSpeed * 0.08),
+        );
+      }
+    }
     resolveForestCollision(newPos);
+
+    // Snap to terrain after collision push-out so Y matches the resolved ground.
+    newPos.y = getTerrainHeight(newPos.x, newPos.z);
 
     // Tree collision
     const treeResult = resolveTreeCollision(newPos, forwardSpeed, useGameStore.getState().trees);
@@ -303,9 +324,16 @@ function PlayerController() {
       useGameStore.getState().updateTree(idx, { fallen: true, fallDirection: fallDir, fallProgress: 0.01 });
       useGameStore.getState().spawnParticle('tree_hit', new THREE.Vector3(tree.position[0], tree.position[1] + 2, tree.position[2]), new THREE.Vector3(0, 1, 0));
     }
-    const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed);
+    const hedgeBreak = resolveHedgeCrush(newPos, forwardSpeed, newRot);
     if (hedgeBreak) {
-      useGameStore.getState().spawnParticle('hedge_crush', new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 0.8, hedgeBreak.z), new THREE.Vector3(0, 1, 0));
+      const dirSign = forwardSpeed >= 0 ? 1 : -1;
+      const crushScale = Math.min(1.4, (0.85 + Math.abs(forwardSpeed) * 0.045) * hedgeBreak.scale);
+      useGameStore.getState().spawnParticle(
+        'hedge_crush',
+        new THREE.Vector3(hedgeBreak.x, getTerrainHeight(hedgeBreak.x, hedgeBreak.z) + 1.1, hedgeBreak.z),
+        new THREE.Vector3(Math.sin(newRot) * dirSign * 0.35, 1, Math.cos(newRot) * dirSign * 0.35),
+        crushScale,
+      );
     }
 
     const { ride, pitch, roll } = computeRide(player, playerDef, newPos, newRot, forwardSpeed, delta);

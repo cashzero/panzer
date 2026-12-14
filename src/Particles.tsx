@@ -131,7 +131,7 @@ const MAX_DEBRIS = 1024;
 // --- Sub-particle state ---
 interface SubState {
   particleId: string;
-  type: 'flash' | 'smoke' | 'dirt' | 'fireball' | 'debris' | 'spark' | 'muzzleFlash' | 'muzzleFireball' | 'muzzleSmoke' | 'impactFlash' | 'impactSpark' | 'ember' | 'plume' | 'wreckFire' | 'blastFire';
+  type: 'flash' | 'smoke' | 'dirt' | 'fireball' | 'debris' | 'leaf' | 'spark' | 'muzzleFlash' | 'muzzleFireball' | 'muzzleSmoke' | 'impactFlash' | 'impactSpark' | 'ember' | 'plume' | 'wreckFire' | 'blastFire';
   px: number; py: number; pz: number;
   vx: number; vy: number; vz: number;
   baseScale: number;
@@ -353,6 +353,7 @@ function getConfig(type: Particle['type']) {
     case 'wreck_fire': return GAME_CONFIG.particles.wreck_fire;
     case 'tree_hit': return GAME_CONFIG.particles.tree_hit;
     case 'hedge_crush': return GAME_CONFIG.particles.hedge_crush;
+    case 'building_scrape': return GAME_CONFIG.particles.building_scrape;
     default: return GAME_CONFIG.particles.default;
   }
 }
@@ -737,11 +738,48 @@ function spawnSubParticles(p: Particle, subs: SubState[]) {
     for (let i = 0; i < sc(10); i++) cone('debris', 2.0, (6 + Math.random() * 6) * sv, (0.12 + Math.random() * 0.16) * s, i < 5 ? '#8b6914' : '#5c3a1e', 1.8 + Math.random() * 0.6, 0);
     for (let i = 0; i < sc(4); i++) cone('smoke', 1.0, (1 + Math.random() * 2) * sv, (1.5 + Math.random()) * s, '#2d5a1e', 0.8, (Math.random() - 0.5) * 2);
   } else if (type === 'hedge_crush') {
-    // A tank bursting through a hedge: torn leaves and snapped twigs thrown
-    // up and a puff of dust from the bank, no flash.
-    const LEAVES = ['#3f5f24', '#56722f', '#2f4a1c', '#6b5a2e'];
-    for (let i = 0; i < sc(14); i++) cone('debris', 2.4, (2.5 + Math.random() * 3.5) * sv, (0.1 + Math.random() * 0.14) * s, LEAVES[i % LEAVES.length], 1.4 + Math.random() * 0.8, 0);
-    for (let i = 0; i < sc(3); i++) cone('smoke', 1.2, (0.6 + Math.random()) * sv, (1.4 + Math.random()) * s, '#6f6448', 0.5, (Math.random() - 0.5) * 2);
+    // A tank bursting through a hedge or bush: a wide spray of fluttering leaves
+    // thrown clear of the fenders, snapped twigs, and disturbed bank dust.
+    const LEAVES = ['#3d5e24', '#56752e', '#2e4a1b', '#6d7d34', '#736034'];
+    const TWIGS = ['#4e3d28', '#655033', '#3b2e1e'];
+    const leafCount = sc(24);
+    for (let i = 0; i < leafCount; i++) {
+      const angle = (i / leafCount) * Math.PI * 2 + Math.random() * 0.5;
+      const radial = 0.5 + Math.random() * 1.1;
+      const lateral = (2.6 + Math.random() * 3.8) * sv;
+      const lift = (4.2 + Math.random() * 4.2) * sv;
+      add('leaf',
+        Math.cos(angle) * radial, Math.random() * 0.65, Math.sin(angle) * radial,
+        Math.cos(angle) * lateral + n.x * 2.2 * sv,
+        lift,
+        Math.sin(angle) * lateral + n.z * 2.2 * sv,
+        (0.22 + Math.random() * 0.22) * (0.75 + 0.25 * s),
+        LEAVES[i % LEAVES.length],
+        0.78 + Math.random() * 0.45,
+        (Math.random() - 0.5) * 6,
+      );
+    }
+    for (let i = 0; i < sc(8); i++) {
+      cone('debris', 1.8, (4.2 + Math.random() * 3.8) * sv, (0.09 + Math.random() * 0.11) * (0.75 + 0.25 * s), TWIGS[i % TWIGS.length], 0.75 + Math.random() * 0.35, 0);
+    }
+    for (let i = 0; i < sc(4); i++) {
+      cone('dirt', 1.5, (1.6 + Math.random() * 1.8) * sv, (0.75 + Math.random() * 0.55) * s, i % 2 ? '#5a5234' : '#6f6448', 0.45 + Math.random() * 0.25, (Math.random() - 0.5) * 2);
+    }
+    for (let i = 0; i < sc(3); i++) {
+      cone('smoke', 1.4, (0.9 + Math.random() * 1.2) * sv, (1.5 + Math.random() * 0.9) * s, '#7d7356', 0.55 + Math.random() * 0.25, (Math.random() - 0.5) * 2);
+    }
+  } else if (type === 'building_scrape') {
+    // Hull slamming or scraping against masonry: chipped stone/brick and plaster dust, no flash.
+    const MASONRY = ['#8c7a65', '#6e6254', '#a69882', '#7d503e'];
+    for (let i = 0; i < sc(12); i++) {
+      cone('debris', 1.6, (2.4 + Math.random() * 3.8) * sv, (0.08 + Math.random() * 0.12) * s, MASONRY[i % MASONRY.length], 0.8 + Math.random() * 0.4, 0);
+    }
+    for (let i = 0; i < sc(4); i++) {
+      cone('dirt', 1.3, (1.1 + Math.random() * 1.5) * sv, (0.65 + Math.random() * 0.55) * s, i % 2 ? '#9a8e7a' : '#7f7566', 0.5 + Math.random() * 0.25, (Math.random() - 0.5) * 2);
+    }
+    for (let i = 0; i < sc(3); i++) {
+      cone('smoke', 1.2, (0.7 + Math.random() * 1.1) * sv, (1.2 + Math.random() * 0.8) * s, '#b2a896', 0.65 + Math.random() * 0.25, (Math.random() - 0.5) * 2);
+    }
   } else if (type === 'dust') {
     add('smoke', 0, 0, 0,
       (Math.random() - 0.5) * 2, Math.random() * 1.5 + 0.5, (Math.random() - 0.5) * 2,
@@ -961,6 +999,14 @@ export function Particles() {
       const delta = Math.min(frameDelta, age * 0.001, 0.05);
       if (sub.type === 'debris') {
         if (sub.landedAt === undefined) sub.vy -= 25 * delta;
+      } else if (sub.type === 'leaf') {
+        // Light torn foliage: strong air drag, gentle gravity and side-to-side flutter.
+        if (sub.landedAt === undefined) {
+          const drag = Math.max(0, 1 - 2.6 * delta);
+          sub.vx = sub.vx * drag + (WIND.x + Math.sin(age * 0.011 + sub.variant * 2.1) * 1.2) * 1.4 * delta;
+          sub.vz = sub.vz * drag + (WIND.z + Math.cos(age * 0.013 + sub.variant * 1.7) * 1.2) * 1.4 * delta;
+          sub.vy = sub.vy * drag - 5.2 * delta;
+        }
       } else if (sub.type === 'spark' || sub.type === 'impactSpark') {
         const drag = 1 - 2.2 * delta;
         sub.vx *= drag;
@@ -1004,9 +1050,9 @@ export function Particles() {
       sub.py += sub.vy * delta;
       sub.pz += sub.vz * delta;
       sub.rotation += sub.rotSpeed * delta;
-      if (sub.type === 'debris' && sub.landedAt === undefined && sub.vy < 0) {
-        // Clods land on the rendered ground and stay there until they shrink away.
-        const rest = getTerrainMeshHeight(sub.px, sub.pz) + sub.baseScale * 0.2;
+      if ((sub.type === 'debris' || sub.type === 'leaf') && sub.landedAt === undefined && sub.vy < 0) {
+        // Clods and leaves land on the rendered ground and stay there until they shrink away.
+        const rest = getTerrainMeshHeight(sub.px, sub.pz) + sub.baseScale * (sub.type === 'leaf' ? 0.08 : 0.2);
         if (sub.py < rest) {
           sub.py = rest;
           sub.vx = sub.vy = sub.vz = 0;
@@ -1045,7 +1091,7 @@ export function Particles() {
           opacity.setX(spkIdx, heat);
           spkIdx++;
         }
-      } else if (sub.type !== 'debris') {
+      } else if (sub.type !== 'debris' && sub.type !== 'leaf') {
         if (puffCount < MAX_PUFFS) {
           const depth = viewDepth(sub, camera);
           let size: number;
@@ -1114,11 +1160,20 @@ export function Particles() {
           // Tumble in flight, lie still once landed; shrink away instead of fading,
           // because a translucent clod reads as glass against the sky.
           const spin = (sub.landedAt ?? age) * 0.001;
-          _debrisEuler.set(sub.rotation + spin * 9, sub.rotation * 1.7 + spin * 6, sub.variant * 0.8);
+          const isLeaf = sub.type === 'leaf';
+          _debrisEuler.set(
+            sub.rotation + spin * (isLeaf ? 5.5 : 9),
+            sub.rotation * 1.7 + spin * (isLeaf ? 3.8 : 6),
+            sub.variant * 0.8 + (isLeaf ? spin * 4.2 : 0),
+          );
           _debrisQuat.setFromEuler(_debrisEuler);
           _debrisPos.set(sub.px, sub.py, sub.pz);
           const shrink = progress > 0.75 ? (1 - progress) / 0.25 : 1;
-          _debrisScale.set(sub.baseScale, sub.baseScale * 0.6, sub.baseScale * 0.85).multiplyScalar(shrink);
+          if (isLeaf) {
+            _debrisScale.set(sub.baseScale * 1.25, sub.baseScale * 0.16, sub.baseScale * 0.85).multiplyScalar(shrink);
+          } else {
+            _debrisScale.set(sub.baseScale, sub.baseScale * 0.6, sub.baseScale * 0.85).multiplyScalar(shrink);
+          }
           _debrisMat.compose(_debrisPos, _debrisQuat, _debrisScale);
           debrisRef.current.setMatrixAt(debIdx, _debrisMat);
           debrisRef.current.setColorAt(debIdx, _tmpColor.setRGB(sub.r, sub.g, sub.b));
