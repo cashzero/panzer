@@ -6,8 +6,11 @@ import { Tank } from './Tank';
 import { BATTLEFIELD_EXPOSURE, BattlefieldLighting } from './rendering/BattlefieldLighting';
 import { BattlefieldPostProcessing } from './rendering/BattlefieldPostProcessing';
 import { Terrain } from './Terrain';
-import { idleFrame, useIdleStages } from './rendering/idleFrame';
+import { useIdleStages } from './rendering/idleFrame';
 import { DeferredLayer } from './rendering/DeferredLayer';
+import { Linked, rehearseDraws } from './rendering/Linked';
+import { onProgramsLinked } from './rendering/programLinks';
+import { TankRehearsal, firstOfEachLook } from './TankRehearsal';
 import { ProjectileManager } from './ProjectileManager';
 import { Particles } from './Particles';
 import { FlashLights } from './rendering/FlashLights';
@@ -560,8 +563,16 @@ function PlayerController() {
  * does not re-render their hundreds of parts either.
  */
 function BattleTanks() {
-  const enemyIds = useGameStore(useShallow((state) => state.enemies.map(e => e.id)));
-  const allyIds = useGameStore(useShallow((state) => state.allies.map(a => a.id)));
+  // Mount one tank of each look first. The rest then share its batches
+  // instead of rendering hundreds of parts each, in the same paint.
+  const [leaders, setLeaders] = useState<Set<string> | null>(() => {
+    const { playerTank, enemies, allies } = useGameStore.getState();
+    return firstOfEachLook([playerTank, ...enemies, ...allies]);
+  });
+  useLayoutEffect(() => setLeaders(null), []);
+  const mounted = (id: string) => !leaders || leaders.has(id);
+  const enemyIds = useGameStore(useShallow((state) => state.enemies.map(e => e.id))).filter(mounted);
+  const allyIds = useGameStore(useShallow((state) => state.allies.map(a => a.id))).filter(mounted);
   const isMapMode = useGameStore((state) => state.isMapMode);
   // The aim marker floats above the whole HUD; the after-action report must not sit under it.
   const battleOver = useGameStore((state) => state.battleStats.outcome !== null);
@@ -619,60 +630,104 @@ function SceneTerrain() {
   return <Terrain groundCover={useGameStore((state) => state.isMapMode) ? 'hidden' : 'shown'} />;
 }
 
-function SceneDetails({ active }: { active: boolean }) {
-  const mapMode = useGameStore(state => state.isMapMode);
-  const ready = useGameStore(state => state.battleReady);
-  const stage = useIdleStages(4, active && ready);
-
-  return (
-    <>
-      {stage >= 1 && <Understory />}
-      {stage >= 4 && <DeferredLayer><HorizonSkirt /></DeferredLayer>}
-      <BattlefieldPostProcessing active={active} mapMode={mapMode} ambientOcclusion={stage >= 2} finishing={stage >= 3} />
-    </>
-  );
-}
-
 interface SceneProps {
   active: boolean;
   onPrepared: () => void;
 }
 
-// Commit the landscape first so its programs can link while React builds
-// the models, even if the player deploys as soon as the map appears.
+function ScenePostProcessing(details: { ambientOcclusion: boolean; finishing: boolean }) {
+  return <BattlefieldPostProcessing mapMode={useGameStore((state) => state.isMapMode)} {...details} />;
+}
+
+const LAND_STAGES = 4;
+const DETAIL_STAGES = 4;
+
+/**
+ * Built one part per idle frame while the player is planning, so the page
+ * stays responsive and each part's programs link while React builds the
+ * next. A new map clears the land and starts again. Deploying at any point
+ * mounts whatever is missing without further pauses.
+ *
+ * The land and the vehicles come first. The details are what a battle can
+ * open without: they follow during planning or, if the player deployed at
+ * once, after the battle has drawn. Finished during planning, they end with
+ * a few hidden frames that upload the scene and exercise every pass.
+ */
 function Battlefield({ active, onPrepared, start }: SceneProps & { start: (running: boolean) => void }) {
-  const stage = useIdleStages(3, !active);
-  const complete = active || stage >= 3;
+  const { gl, scene, advance } = useThree();
+  const world = useGameStore((state) => state.roadNetwork);
+  const ready = useGameStore((state) => state.battleReady);
+  const planning = useGameStore((state) => state.gameScreen === 'oob-editor' || state.gameScreen === 'tank-select');
+  const land = useIdleStages(LAND_STAGES, planning, world, active);
+  // From here on the vehicles and effects have a landscape to join.
   const [prepared, setPrepared] = useState(false);
   useLayoutEffect(() => {
     if (active && prepared) start(true);
-    else if (complete) setPrepared(true);
-  }, [complete, active, prepared, start]);
+    else if (land === LAND_STAGES) setPrepared(true);
+  }, [land, active, prepared, start]);
+  // The tank preview opens a WebGL context of its own, which waits for
+  // whatever the driver still has queued.
   useEffect(() => {
-    if (prepared && !active) return idleFrame(onPrepared);
-  }, [active, prepared, onPrepared]);
+    if (prepared && !active) return onProgramsLinked(gl, onPrepared);
+  }, [gl, active, prepared, onPrepared]);
+
+  const [tanksReady, setTanksReady] = useState(false);
+  const details = useIdleStages(DETAIL_STAGES, active ? ready : planning && land === LAND_STAGES && tanksReady, world);
+  const parked = useRef<THREE.Group>(null);
+  const rehearse = planning && details === DETAIL_STAGES;
+  useEffect(() => {
+    if (!rehearse) return;
+    let stop: (() => void) | undefined;
+    const cancel = onProgramsLinked(gl, () => {
+      stop = rehearseDraws(scene, () => {
+        const tanks = parked.current!;
+        tanks.visible = true;
+        advance(0);
+        tanks.visible = false;
+      });
+    });
+    return () => {
+      cancel();
+      stop?.();
+    };
+  }, [rehearse, gl, scene, advance]);
 
   return (
     <>
       <SceneLighting />
       <FlashLights />
-      <SceneTerrain />
-      {(active || stage >= 1) && <Buildings />}
-      {(active || stage >= 2) && <Trees />}
-      {complete && <ForestScreen />}
-      {complete && <WorldDressing />}
+      {land >= 1 && <Linked><SceneTerrain /></Linked>}
+      {land >= 2 && <Linked><Buildings /></Linked>}
+      {land >= 3 && <Linked><Trees /></Linked>}
+      {land >= 4 && (
+        <Linked>
+          <ForestScreen />
+          <WorldDressing />
+        </Linked>
+      )}
+      {prepared && (
+        <>
+          <Linked>
+            {/* Nothing moves or fires before the battle; until then these only link. */}
+            <ProjectileManager />
+            <TrackMarks />
+            <ImpactDecals />
+            <Particles />
+          </Linked>
+          <ScenePostProcessing ambientOcclusion={details >= 2} finishing={details >= 3} />
+          {!(active && ready) && <TankRehearsal group={parked} enabled={planning} onReady={setTanksReady} />}
+        </>
+      )}
       {active && prepared && (
         <>
           <TrackRepairManager />
           <PlayerController />
           <SpottingSystem />
           <AudioSync />
-          <BattleTanks />
-          <TacticalMapLayer />
-          <ProjectileManager />
-          <TrackMarks />
-          <ImpactDecals />
-          <Particles />
+          <Linked>
+            <BattleTanks />
+            <TacticalMapLayer />
+          </Linked>
           <BurningWrecks />
           <EnemyAI />
           <AllyAI />
@@ -680,7 +735,8 @@ function Battlefield({ active, onPrepared, start }: SceneProps & { start: (runni
           <BattleReadySignal />
         </>
       )}
-      {complete && <SceneDetails active={active && prepared} />}
+      {details >= 1 && <Linked><Understory /></Linked>}
+      {details >= 4 && <DeferredLayer><HorizonSkirt /></DeferredLayer>}
     </>
   );
 }

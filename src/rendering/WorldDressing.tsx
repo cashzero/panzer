@@ -24,14 +24,27 @@ function mulberry32(seed: number) {
 
 /** Camera-facing leaf cards over a hedge, laid out like foliageCards (centre + corner offset). */
 interface CardArrays {
-  positions: number[];
-  offsets: number[];
-  normals: number[];
-  colors: number[];
-  uvs: number[];
-  indices: number[];
+  positions: Float32Array;
+  offsets: Float32Array;
+  normals: Float32Array;
+  colors: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array;
+  /** Vertices written so far. */
+  count: number;
   /** First vertex of each run; every station of a run has the same vertex count. */
   runStart: Map<HedgeRun, number>;
+}
+
+/** Sized for every run at once: a map has well over a hundred thousand leaf cards. */
+function createCardArrays(runs: readonly HedgeRun[]): CardArrays {
+  const vertices = runs.reduce((sum, run) => sum + run.stations.length * stationVertexCount(run), 0);
+  return {
+    positions: new Float32Array(vertices * 3), offsets: new Float32Array(vertices * 2),
+    normals: new Float32Array(vertices * 3), colors: new Float32Array(vertices * 3),
+    uvs: new Float32Array(vertices * 2), indices: new Uint32Array(vertices * 1.5),
+    count: 0, runStart: new Map(),
+  };
 }
 
 /** Leaf card edge length range (m). */
@@ -56,7 +69,8 @@ function hedgeHash(a: number, b: number) {
  */
 function appendHedgeRun(run: HedgeRun, cards: CardArrays) {
   const { dirX, dirZ, phase, character } = run;
-  cards.runStart.set(run, cards.positions.length / 3);
+  cards.runStart.set(run, cards.count);
+  const { positions, offsets, normals, colors, uvs, indices } = cards;
   const nx = -dirZ, nz = dirX;
   const tint = new THREE.Color();
   const normal = new THREE.Vector3();
@@ -95,21 +109,29 @@ function appendHedgeRun(run: HedgeRun, cards: CardArrays) {
       const occlusion = (0.6 + 0.4 * Math.min(1, up / Math.max(0.1, height))) * (outer ? 1 : 0.82);
       const size = (CARD_SIZE[0] + h2 * (CARD_SIZE[1] - CARD_SIZE[0])) * character.leaf;
       const roll = h1 * Math.PI * 2;
-      const base = cards.positions.length / 3;
-      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const cos = Math.cos(roll), sin = Math.sin(roll);
+      const base = cards.count;
+      for (let corner = 0; corner < 4; corner++) {
+        const u = corner % 2, v = corner >> 1;
         const ox = (u - 0.5) * size, oy = (v - 0.5) * size;
-        cards.positions.push(cx, cy, cz);
-        cards.offsets.push(ox * Math.cos(roll) - oy * Math.sin(roll), ox * Math.sin(roll) + oy * Math.cos(roll));
+        const vertex = base + corner, at = vertex * 3;
+        positions[at] = cx; positions[at + 1] = cy; positions[at + 2] = cz;
+        offsets[vertex * 2] = ox * cos - oy * sin;
+        offsets[vertex * 2 + 1] = ox * sin + oy * cos;
         // Blend the light across each spray instead of giving a whole
         // card a single flat tint from the centre of the arch.
-        const rise = (ox * Math.sin(roll) + oy * Math.cos(roll)) / size;
+        const rise = (ox * sin + oy * cos) / size;
         const light = occlusion * (1 + 0.32 * rise);
-        cards.normals.push(normal.x, normal.y + 0.55 * rise, normal.z);
-        cards.colors.push(tint.r * light, tint.g * light, tint.b * light);
+        normals[at] = normal.x; normals[at + 1] = normal.y + 0.55 * rise; normals[at + 2] = normal.z;
+        colors[at] = tint.r * light; colors[at + 1] = tint.g * light; colors[at + 2] = tint.b * light;
         // Keep the fine twigs at the rim to break up the silhouette.
-        cards.uvs.push(0.035 + 0.93 * u, 0.035 + 0.93 * v);
+        uvs[vertex * 2] = 0.035 + 0.93 * u;
+        uvs[vertex * 2 + 1] = 0.035 + 0.93 * v;
       }
-      cards.indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      const index = base * 1.5;
+      indices[index] = base; indices[index + 1] = base + 1; indices[index + 2] = base + 2;
+      indices[index + 3] = base + 1; indices[index + 4] = base + 3; indices[index + 5] = base + 2;
+      cards.count += 4;
     }
   });
 }
@@ -160,7 +182,7 @@ function createPoleGeometry() {
 }
 
 const poleGeometry = createPoleGeometry();
-const hedgeLeafTexture = new THREE.TextureLoader().load('/assets/trees/deciduous-foliage.png');
+const hedgeLeafTexture = new THREE.TextureLoader().load('/assets/trees/deciduous-foliage.webp');
 hedgeLeafTexture.colorSpace = THREE.SRGBColorSpace;
 hedgeLeafTexture.anisotropy = 4;
 // Hawthorn, hazel and blackthorn: the tree leaf cards, tinted per card.
@@ -209,15 +231,15 @@ export function WorldDressing() {
     const up = new THREE.Vector3(0, 1, 0);
 
     // Hedges: continuous runs along the planned boundaries (hedges.ts).
-    const cards: CardArrays = { positions: [], offsets: [], normals: [], colors: [], uvs: [], indices: [], runStart: new Map() };
+    const cards = createCardArrays(getActiveHedges());
     for (const run of getActiveHedges()) appendHedgeRun(run, cards);
     const leafGeometry = new THREE.BufferGeometry();
-    leafGeometry.setAttribute('position', new THREE.Float32BufferAttribute(cards.positions, 3));
-    leafGeometry.setAttribute('cardOffset', new THREE.Float32BufferAttribute(cards.offsets, 2));
-    leafGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(cards.normals, 3));
-    leafGeometry.setAttribute('color', new THREE.Float32BufferAttribute(cards.colors, 3));
-    leafGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(cards.uvs, 2));
-    leafGeometry.setIndex(cards.indices);
+    leafGeometry.setAttribute('position', new THREE.BufferAttribute(cards.positions, 3));
+    leafGeometry.setAttribute('cardOffset', new THREE.BufferAttribute(cards.offsets, 2));
+    leafGeometry.setAttribute('normal', new THREE.BufferAttribute(cards.normals, 3));
+    leafGeometry.setAttribute('color', new THREE.BufferAttribute(cards.colors, 3));
+    leafGeometry.setAttribute('uv', new THREE.BufferAttribute(cards.uvs, 2));
+    leafGeometry.setIndex(new THREE.BufferAttribute(cards.indices, 1));
     leafGeometry.computeBoundingSphere();
     if (leafGeometry.boundingSphere) leafGeometry.boundingSphere.radius += CARD_SIZE[1];
 

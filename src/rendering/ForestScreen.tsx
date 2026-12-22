@@ -82,7 +82,7 @@ function buildScreen(forest: ForestMap) {
   return geometry;
 }
 
-const screenTexture = new THREE.TextureLoader().load('/assets/trees/deciduous-foliage.png');
+const screenTexture = new THREE.TextureLoader().load('/assets/trees/deciduous-foliage.webp');
 screenTexture.colorSpace = THREE.SRGBColorSpace;
 screenTexture.anisotropy = 4;
 const screenMaterial = new THREE.MeshStandardMaterial({

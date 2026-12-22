@@ -195,15 +195,15 @@ export function createRunningGear(near: THREE.Group, { layout, props }: TrackAni
   };
 }
 
-export function bindWheels(geometry: THREE.BufferGeometry, entries: (MergeEntry & { bone?: number })[],
-  material: THREE.Material, skeleton: THREE.Skeleton) {
+/** Weight each part to its axle and paint the uneven wear that shows it turning. */
+export function bakeWheels(geometry: THREE.BufferGeometry, entries: (MergeEntry & { bone?: number })[], axles: Pick<Axle, 'y' | 'z'>[]) {
   const count = geometry.attributes.position.count;
   const indices = new Uint8Array(count * 4);
   const weights = new Uint8Array(count * 4);
   const { position, color } = geometry.attributes;
   let offset = 0;
   for (const entry of entries) {
-    const center = entry.bone && skeleton.bones[entry.bone].position;
+    const center = entry.bone && axles[entry.bone - 1];
     const end = offset + (entry.geometry.attributes.position?.count ?? 0) * 4;
     for (; offset < end; offset += 4) {
       indices[offset] = entry.bone ?? 0;
@@ -219,6 +219,9 @@ export function bindWheels(geometry: THREE.BufferGeometry, entries: (MergeEntry 
   }
   geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4, true));
+}
+
+export function bindWheels(geometry: THREE.BufferGeometry, material: THREE.Material, skeleton: THREE.Skeleton) {
   const mesh = new THREE.SkinnedMesh(geometry, material);
   mesh.bind(skeleton, new THREE.Matrix4());
   // Axles stay fixed and the rims are round, so the rest bounds hold through a turn.

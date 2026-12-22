@@ -166,11 +166,11 @@ barkTexture.wrapT = THREE.RepeatWrapping;
 barkTexture.repeat.set(1.15, 2.6);
 barkTexture.anisotropy = 4;
 
-const deciduousFoliageTexture = textureLoader.load('/assets/trees/deciduous-foliage.png');
+const deciduousFoliageTexture = textureLoader.load('/assets/trees/deciduous-foliage.webp');
 deciduousFoliageTexture.colorSpace = THREE.SRGBColorSpace;
 deciduousFoliageTexture.anisotropy = 4;
 
-const coniferFoliageTexture = textureLoader.load('/assets/trees/conifer-foliage.png');
+const coniferFoliageTexture = textureLoader.load('/assets/trees/conifer-foliage.webp');
 coniferFoliageTexture.colorSpace = THREE.SRGBColorSpace;
 coniferFoliageTexture.anisotropy = 4;
 

@@ -1557,8 +1557,16 @@ class AudioManager {
 
   private async runWithContext(callback: () => void): Promise<void> {
     await this.ensureContext();
+    this.attachBackend();
     callback();
   }
+
+  /** Synthesising the loops takes a tenth of a second or more. The browser
+   * wants the context itself created inside the first click, but the loops
+   * can wait until that click has been answered. */
+  private readonly attachBackend = () => {
+    if (this.context && this.context.state !== 'closed') this.backend.attachContext(this.context);
+  };
 
   private async ensureContext(): Promise<AudioContext | null> {
     const context = this.getOrCreateContext();
@@ -1586,7 +1594,8 @@ class AudioManager {
     }
 
     this.context = new AudioContextCtor();
-    this.backend.attachContext(this.context);
+    if (window.requestIdleCallback) window.requestIdleCallback(this.attachBackend, { timeout: 500 });
+    else window.setTimeout(this.attachBackend, 50);
     return this.context;
   }
 }

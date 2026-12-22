@@ -1,11 +1,11 @@
 import { useFrame } from '@react-three/fiber';
-import { useLayoutEffect, useRef, type DependencyList, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { isVisibleUnder, mergeStaticEntries, type MergeEntry } from '../../rendering/staticMerge';
 import { attachEdgeDistances } from '../../rendering/edgeDistance';
 import { armorWeathering, createCamouflageWeathering } from '../../rendering/surfaceWeathering';
 import type { CamouflageScheme } from './camouflage';
-import { bindWheels, createRunningGear, type TrackAnimation } from './runningGear';
+import { bakeWheels, bindWheels, createRunningGear, type TrackAnimation } from './runningGear';
 import { zimmeritShader, type ZimmeritPattern } from '../../rendering/zimmerit';
 
 // Parts smaller than this (bounding-sphere radius, metres) are dropped from the far LOD.
@@ -112,10 +112,50 @@ interface Bucket extends MaterialClass {
   receiveShadow: boolean;
 }
 
+interface BakedPart {
+  far: boolean;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  camouflaged: boolean;
+  /** Turns with the wheels: carries skin weights for the running gear. */
+  rolling: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+/** One slot of one look, merged once and drawn by every tank that wears it. */
+interface BakedSlot {
+  parts: BakedPart[];
+  /** Per paint seed: the parts again, sharing every buffer but the seeds. */
+  seeded: Map<number, THREE.BufferGeometry[]>;
+  users: number;
+}
+
 interface BuiltSlot {
   near: THREE.Group;
   far: THREE.Group;
   dispose: () => void;
+}
+
+// Merging a tank takes tens of milliseconds and its buffers several megabytes.
+// The baked arrays outlive the tanks (and the battle), so planning can prepare
+// them for the deployment and the next battle finds them ready.
+const bakedSlots = new Map<string, BakedSlot>();
+/** Five slots a tank, so about a dozen looks beyond those in use. */
+const MAX_UNUSED_SLOTS = 60;
+
+function keepBakedSlot(key: string, slot: BakedSlot) {
+  bakedSlots.delete(key);
+  bakedSlots.set(key, slot);
+  let unused = 0;
+  for (const { users } of bakedSlots.values()) if (!users) unused++;
+  // Least recently mounted first. A slot leaves the GPU when its last user goes, so this only frees memory.
+  for (const [oldest, { users }] of bakedSlots) {
+    if (unused <= MAX_UNUSED_SLOTS) break;
+    if (users || oldest === key) continue;
+    bakedSlots.delete(oldest);
+    unused--;
+  }
 }
 
 function partRadius(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) {
@@ -123,7 +163,7 @@ function partRadius(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4) {
   return (geometry.boundingSphere?.radius ?? 0) * matrix.getMaxScaleOnAxis();
 }
 
-function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | undefined, paintSeed: number, bare: boolean, groundWear: boolean, track?: TrackAnimation): BuiltSlot {
+function bakeSlot(source: THREE.Object3D, camouflage: CamouflageScheme | undefined, bare: boolean, groundWear: boolean, track?: TrackAnimation): BakedSlot {
   source.updateMatrixWorld(true);
   const toSlot = source.matrixWorld.clone().invert();
   const buckets = new Map<string, Bucket>();
@@ -163,13 +203,9 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
     }
   });
 
-  const near = new THREE.Group();
-  const far = new THREE.Group();
-  far.visible = false;
-  const gear = track && createRunningGear(near, track);
-  const geometries: THREE.BufferGeometry[] = [];
-  for (const bucket of buckets.values()) {
-    for (const [target, entries, coats, castShadow] of [[near, bucket.near, bucket.nearCoat, bucket.castShadow], [far, bucket.far, bucket.farCoat, false]] as const) {
+  const parts: BakedPart[] = [];
+  for (const { near, far, nearCoat, farCoat, ...bucket } of buckets.values()) {
+    for (const [isFar, entries, coats] of [[false, near, nearCoat], [true, far, farCoat]] as const) {
       const geometry = mergeStaticEntries(entries, bucket.bakeColor);
       if (!geometry) continue;
       if (bucket.material.defines?.PAINT_EDGE_DISTANCE) attachEdgeDistances(geometry, entries);
@@ -184,19 +220,60 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
         });
         geometry.setAttribute('zimmeritMask', new THREE.BufferAttribute(mask, 1));
       }
-      if (bucket.camouflaged) {
-        const seeds = new Float32Array(geometry.attributes.position.count).fill(paintSeed);
-        geometry.setAttribute('camoSeed', new THREE.BufferAttribute(seeds, 1));
-      }
-      geometries.push(geometry);
-      const mesh = gear && target === near && bucket.near.some(entry => entry.bone)
-        ? bindWheels(geometry, bucket.near, bucket.material, gear.skeleton)
-        : new THREE.Mesh(geometry, bucket.material);
-      mesh.castShadow = castShadow;
-      mesh.receiveShadow = bucket.receiveShadow;
-      target.add(mesh);
+      const rolling = !!track && !isFar && near.some(entry => entry.bone);
+      if (rolling) bakeWheels(geometry, near, track.layout.axles);
+      parts.push({
+        far: isFar, geometry, rolling, material: bucket.material, camouflaged: bucket.camouflaged,
+        castShadow: bucket.castShadow && !isFar, receiveShadow: bucket.receiveShadow,
+      });
     }
   }
+  return { parts, seeded: new Map(), users: 0 };
+}
+
+/** The slot's geometries with this vehicle's camouflage offset. */
+function seedParts(slot: BakedSlot, paintSeed: number) {
+  let geometries = slot.seeded.get(paintSeed);
+  if (!geometries) {
+    geometries = slot.parts.map(({ geometry: shared, camouflaged }) => {
+      if (!camouflaged) return shared;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setIndex(shared.index);
+      for (const [name, attribute] of Object.entries(shared.attributes)) geometry.setAttribute(name, attribute);
+      const seeds = new Float32Array(shared.attributes.position.count).fill(paintSeed);
+      geometry.setAttribute('camoSeed', new THREE.BufferAttribute(seeds, 1));
+      geometry.boundingBox = shared.boundingBox;
+      geometry.boundingSphere = shared.boundingSphere;
+      return geometry;
+    });
+    slot.seeded.set(paintSeed, geometries);
+  }
+  return geometries;
+}
+
+function releaseSlot(slot: BakedSlot) {
+  // Disposing of any one geometry frees the buffers it shares with the rest,
+  // so wait for the last tank in this look.
+  if (--slot.users) return;
+  for (const geometries of slot.seeded.values()) geometries.forEach(geometry => geometry.dispose());
+  slot.seeded.clear();
+}
+
+/** One tank's own meshes over the shared buffers. */
+function buildSlot(slot: BakedSlot, paintSeed: number, track?: TrackAnimation): BuiltSlot {
+  slot.users++;
+  const near = new THREE.Group();
+  const far = new THREE.Group();
+  const gear = track && createRunningGear(near, track);
+  const geometries = seedParts(slot, paintSeed);
+  slot.parts.forEach((part, index) => {
+    const mesh = gear && part.rolling
+      ? bindWheels(geometries[index], part.material, gear.skeleton)
+      : new THREE.Mesh(geometries[index], part.material);
+    mesh.castShadow = part.castShadow;
+    mesh.receiveShadow = part.receiveShadow;
+    (part.far ? far : near).add(mesh);
+  });
   return {
     near,
     far,
@@ -204,20 +281,22 @@ function buildMergedSlot(source: THREE.Object3D, camouflage: CamouflageScheme | 
       gear?.dispose();
       near.removeFromParent();
       far.removeFromParent();
-      geometries.forEach((geometry) => geometry.dispose());
+      releaseSlot(slot);
     },
   };
 }
 
 /**
  * Renders authored model parts once into a detached source group, then draws
- * them as one mesh per material class with a small-part-free far LOD.
+ * them as one mesh per material class with a small-part-free far LOD. The
+ * parts are not rendered at all once their look has been baked.
  * Battlefield only: editors and calibration pages need the named part tree.
  */
-export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, bare = false, groundWear = false, track }: {
+export function MergedSlot({ children, lookKey, camouflage, paintSeed = 0, bare = false, groundWear = false, track }: {
   children: ReactNode;
   track?: TrackAnimation;
-  rebuildKey: DependencyList;
+  /** Names everything `children` and the track layout depend on, across all tank models. */
+  lookKey: string;
   camouflage?: CamouflageScheme;
   paintSeed?: number;
   /** No Zimmerit on this slot (the gun). */
@@ -231,12 +310,22 @@ export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, ba
   const useFar = useRef(false);
   const position = useRef(new THREE.Vector3());
 
+  const key = [lookKey, JSON.stringify(camouflage), bare, groundWear].join('|');
+  const baked = bakedSlots.get(key);
+
   useLayoutEffect(() => {
-    if (!source.current || !holder.current) return;
-    // Children have committed (and run their layout effects) by now. Keeping the
-    // source out of the scene also skips its matrix updates every frame.
-    source.current.removeFromParent();
-    const slot = buildMergedSlot(source.current, camouflage, paintSeed, bare, groundWear, track);
+    if (!holder.current) return;
+    // Another tank in this commit may have baked the look since the render.
+    let shared = baked ?? bakedSlots.get(key);
+    if (!shared) {
+      if (!source.current) return;
+      // Children have committed (and run their layout effects) by now. Keeping
+      // the source out of the scene also skips its matrix updates every frame.
+      source.current.removeFromParent();
+      shared = bakeSlot(source.current, camouflage, bare, groundWear, track);
+    }
+    const slot = buildSlot(shared, paintSeed, track);
+    keepBakedSlot(key, shared);
     slot.near.visible = !useFar.current;
     slot.far.visible = useFar.current;
     holder.current.add(slot.near, slot.far);
@@ -245,7 +334,7 @@ export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, ba
       slot.dispose();
       built.current = null;
     };
-  }, [...rebuildKey, camouflage, paintSeed, bare, groundWear]);
+  }, [key, paintSeed, track?.layout, track?.props.travelRef]);
 
   useFrame(({ camera }) => {
     const slot = built.current;
@@ -263,7 +352,7 @@ export function MergedSlot({ children, rebuildKey, camouflage, paintSeed = 0, ba
 
   return (
     <group>
-      <group ref={source} visible={false}>{children}</group>
+      {!baked && <group ref={source} visible={false}>{children}</group>}
       <group ref={holder} />
     </group>
   );

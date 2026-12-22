@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { N8AOPass } from 'n8ao';
 import { BATTLEFIELD_GRADE, createColorGradePass } from './colorGrade';
 import { createShockwavePass, updateShockwavePass } from './shockwaves';
+import { linkPass, onProgramsLinked } from './programLinks';
 import { Vector2 } from 'three';
 import type { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
@@ -32,13 +33,12 @@ function disposeAO(pass: N8AOPass) {
 }
 
 interface PostProcessingProps {
-  active: boolean;
   mapMode: boolean;
   ambientOcclusion: boolean;
   finishing: boolean;
 }
 
-export function BattlefieldPostProcessing({ active, mapMode, ambientOcclusion, finishing }: PostProcessingProps) {
+export function BattlefieldPostProcessing({ mapMode, ambientOcclusion, finishing }: PostProcessingProps) {
   const { gl, scene, camera, size } = useThree();
   const pipeline = useRef<EffectComposer | null>(null);
   const shockwaves = useRef<ShaderPass | null>(null);
@@ -84,6 +84,8 @@ export function BattlefieldPostProcessing({ active, mapMode, ambientOcclusion, f
     pipeline.current = composer;
     shockwaves.current = shock;
     battlePasses.current = { ao, bloom, plain, grade, antialias };
+    linkPass(gl, shock);
+    linkPass(gl, grade, true);
     return () => {
       pipeline.current = null;
       shockwaves.current = null;
@@ -100,22 +102,20 @@ export function BattlefieldPostProcessing({ active, mapMode, ambientOcclusion, f
     // Resize separately without reallocating passes or recompiling AO shaders.
   }, [gl, scene, camera]);
 
-  // Link the landscape during planning, then just the new programs after
-  // the models have merged. Both draws use the same linear HDR target.
-  useLayoutEffect(() => {
-    const previous = gl.getRenderTarget();
-    try {
-      gl.setRenderTarget(pipeline.current!.readBuffer);
-      gl.compile(scene, camera);
-    } finally {
-      gl.setRenderTarget(previous);
-    }
-  }, [gl, scene, camera, active]);
-
   useEffect(() => {
     pipeline.current?.setPixelRatio(gl.getPixelRatio());
     pipeline.current?.setSize(size.width, size.height);
   }, [gl, size]);
+
+  // Switch the costlier passes on once their programs have linked.
+  const linked = useRef({ ambientOcclusion: false, finishing: false });
+  const linkPasses = (name: 'ambientOcclusion' | 'finishing', wanted: boolean, passes: () => object[]) => {
+    if (!wanted) return;
+    passes().forEach((pass) => linkPass(gl, pass));
+    return onProgramsLinked(gl, () => { linked.current[name] = true; });
+  };
+  useEffect(() => linkPasses('ambientOcclusion', ambientOcclusion, () => [battlePasses.current!.ao]), [gl, ambientOcclusion]);
+  useEffect(() => linkPasses('finishing', finishing, () => [battlePasses.current!.bloom, battlePasses.current!.antialias]), [gl, finishing]);
 
   // Dev-only frame benchmark, callable from the console or automation as
   // `await __panzerBench(60)`. It steps whole frames (game logic and every
@@ -162,10 +162,10 @@ export function BattlefieldPostProcessing({ active, mapMode, ambientOcclusion, f
   useFrame((_, delta) => {
     const passes = battlePasses.current;
     if (pipeline.current && passes) {
-      passes.ao.enabled = ambientOcclusion && !mapMode;
+      passes.ao.enabled = linked.current.ambientOcclusion && !mapMode;
       passes.plain.enabled = !passes.ao.enabled;
-      passes.bloom.enabled = finishing && !mapMode;
-      passes.antialias.enabled = finishing;
+      passes.bloom.enabled = linked.current.finishing && !mapMode;
+      passes.antialias.enabled = linked.current.finishing;
       gl.getDrawingBufferSize(bufferSize.current);
       const grade = passes.grade.uniforms;
       grade.texel.value.set(1 / bufferSize.current.x, 1 / bufferSize.current.y);

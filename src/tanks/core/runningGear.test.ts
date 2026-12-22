@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as THREE from 'three';
-import { bindWheels, createRunningGear, prepareTrack } from './runningGear';
+import { bakeWheels, bindWheels, createRunningGear, prepareTrack } from './runningGear';
 import { shoeColors, trackAppearance } from './trackFinish';
 import { mergeStaticEntries } from '../../rendering/staticMerge';
 import type { TankModelSpec, TankTrackProps } from './types';
@@ -156,7 +156,8 @@ test('shoes and wheels share one distance and catch up on returning to the near 
   current.elements.forEach((v, i) => assert.ok(Math.abs(v - start.elements[i]) < 1e-6));
   const geometry = new THREE.BoxGeometry();
   geometry.computeBoundingSphere();
-  const mesh = bindWheels(geometry, [{ geometry, matrix: new THREE.Matrix4(), bone: 1 }], props.trackMat, gear.skeleton);
+  bakeWheels(geometry, [{ geometry, matrix: new THREE.Matrix4(), bone: 1 }], layout.axles);
+  const mesh = bindWheels(geometry, props.trackMat, gear.skeleton);
   assert.equal(mesh.geometry.attributes.skinIndex.getX(0), 1);
   assert.equal(mesh.geometry.attributes.skinWeight.getX(0), 1);
   gear.dispose();

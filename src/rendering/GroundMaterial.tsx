@@ -9,6 +9,7 @@ import { getMeadowNoiseUniform, meadowNoise } from './meadowNoise';
 import { getWoodlandMask } from './woodland';
 import { treeLayoutSignature } from '../treeIndex';
 import { idleFrame } from './idleFrame';
+import { onProgramsLinked } from './programLinks';
 
 /**
  * Ground inputs other shaders read (the grass field). They are uniform
@@ -26,8 +27,8 @@ export const groundShaderInputs = {
 };
 
 const paths = ['grass004', 'brown_mud_dry', 'gravel_road'].flatMap(
-  (name) => ['Diffuse', 'nor_gl'].map((map) => `/assets/terrain/${name}/${map}.jpg`),
-).concat('/assets/terrain/aerial_grass_rock/Diffuse.jpg');
+  (name) => ['Diffuse.webp', 'nor_gl.jpg'].map((file) => `/assets/terrain/${name}/${file}`),
+).concat('/assets/terrain/aerial_grass_rock/Diffuse.webp');
 
 // Decode the full-resolution scans off the draw path. ImageBitmap must
 // handle the Y flip during decode, since WebGL ignores flipY for bitmaps.
@@ -50,7 +51,9 @@ export function preloadGroundScans() {
 }
 
 /** Keep the land-use material until every scan has reached this GPU context.
- * Upload at most one per frame and leave the first battle frames alone. */
+ * Upload at most one per frame, when the driver has no programs left to link
+ * (an upload queued behind them blocks the page), and leave the first battle
+ * frames alone. */
 export function useGroundTextures() {
   const gl = useThree(state => state.gl);
   const [ready, setReady] = useState<THREE.Texture[] | null>(null);
@@ -76,9 +79,9 @@ export function useGroundTextures() {
         gl.initTexture(texture);
         textures.push(texture);
         if (textures.length === images.length) setReady(textures);
-        else cancel = idleFrame(upload);
+        else cancel = onProgramsLinked(gl, upload);
       };
-      cancel = idleFrame(upload);
+      cancel = onProgramsLinked(gl, upload);
     });
     return () => {
       disposed = true;

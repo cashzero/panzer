@@ -35,7 +35,7 @@ async function measure(page) {
   if (process.env.PERF_HOLD_TERRAIN === '1') {
     // Do not release the scans until input works on the low-detail surface.
     const gate = new Promise(resolve => { release = resolve; });
-    await page.route('**/assets/terrain/**/*.jpg', async route => {
+    await page.route('**/assets/terrain/**/*.{jpg,webp}', async route => {
       held++;
       await gate;
       await route.continue();

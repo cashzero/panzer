@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { linkPass } from './programLinks';
 
 /**
  * Spreads the cloud integration over several frames. Each frame marches one
@@ -71,6 +72,8 @@ export function createSkyAccumulator() {
 
   return {
     texture: finished.texture,
+    /** Submit the two programs ahead of the first frame. */
+    link(gl: THREE.WebGLRenderer) { linkPass(gl, { resolve, copy }); },
     /** Forget the previous image, after a stretch in which the sky was not drawn. */
     reset() { resolve.uniforms.hasPrevious.value = false; },
     /** Draw `scene` (the sky alone). `jitter` and `stagger` are the sky material's uniforms. */

@@ -8,6 +8,7 @@ import { createSunCascades, installSunCascades, setCloudDrift, updateSunCascades
 import { foliageWind } from './foliageCards';
 import { CLOUD_DRIFT_SPEED, CLOUD_SKY_GLSL, createCloudNoise } from './cloudField';
 import { createSkyAccumulator } from './skyAccumulator';
+import { createEnvironment } from './bakedEnvironment';
 
 export { SUN_DIRECTION };
 
@@ -99,25 +100,27 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     return () => { scene.background = background; };
   }, [scene, skyImage, mapMode]);
   useEffect(() => () => skyImage.dispose(), [skyImage]);
+  const environment = useRef<ReturnType<typeof createEnvironment> | null>(null);
   useLayoutEffect(() => {
     // Bake the analytic sky once. No remote HDRI request or per-frame cube capture.
     // Add only on mount. A speculative render must never reparent the sky.
     sky.position.set(0, 0, 0);
     skyScene.add(sky);
-    const generator = new THREE.PMREMGenerator(gl);
-    const environment = generator.fromScene(skyScene, 0.04, 0.1, 100000);
+    const baked = createEnvironment(gl, skyScene, 0.04, 0.1, 100000);
+    environment.current = baked;
     const previous = scene.environment;
     const previousIntensity = scene.environmentIntensity;
-    scene.environment = environment.texture;
+    scene.environment = baked.texture;
     scene.environmentIntensity = 0.17;
-    generator.dispose();
+    skyImage.link(gl);
     return () => {
+      environment.current = null;
       scene.environment = previous;
       scene.environmentIntensity = previousIntensity;
       skyScene.remove(sky);
-      environment.dispose();
+      baked.dispose();
     };
-  }, [gl, scene, skyScene, sky]);
+  }, [gl, scene, skyScene, sky, skyImage]);
 
   useEffect(() => () => {
     sky.material.uniforms.cloudNoiseVolume.value.dispose();
@@ -130,6 +133,9 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
   }, [sun, cascades]);
 
   useFrame(({ clock }) => {
+    // On the first frame: by then the driver has caught up with the programs
+    // and uploads of the whole scene, which the bake would have to wait for.
+    environment.current?.fill();
     foliageWind.value = reducedMotion.matches ? 0 : clock.elapsedTime;
     // The shadow maps are simply not redrawn in map mode: dropping the
     // cascade lights there would recompile every material both ways.

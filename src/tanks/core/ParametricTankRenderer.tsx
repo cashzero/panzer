@@ -1,9 +1,10 @@
-import { Cylinder, RoundedBox, Sphere } from '@react-three/drei';
+import { Cylinder, Sphere } from '@react-three/drei';
 import { useMemo } from 'react';
 import * as THREE from 'three';
 import { armorWeathering } from '../../rendering/surfaceWeathering';
 import { getTankModelHelper, type ModelHelperRenderContext } from './helpers';
 import { MergedSlot } from './MergedSlot';
+import { roundedPlate } from './plateGeometry';
 import { prepareTrack } from './runningGear';
 import { shoeColors, type TrackFinish } from './trackFinish';
 import type {
@@ -180,17 +181,9 @@ function SlotRenderer({slot, nodes, geoProps, trackProps, gunProps}: SlotRendere
         return wrapNode(
           node,
           keyPrefix,
-          <RoundedBox
-            args={node.size}
-            radius={getPlateEdgeRadius(node.size)}
-            smoothness={1}
-            bevelSegments={1}
-            creaseAngle={0.35}
-            castShadow
-            receiveShadow
-          >
+          <mesh geometry={roundedPlate(node.size, getPlateEdgeRadius(node.size))} castShadow receiveShadow>
             {resolveMaterial(node.materialRole, node.id, node.shade)}
-          </RoundedBox>,
+          </mesh>,
         );
       case 'cylinder':
         return wrapNode(
@@ -258,11 +251,18 @@ function SlotRenderer({slot, nodes, geoProps, trackProps, gunProps}: SlotRendere
   return <group>{nodes.map((node) => renderNode(node, `${slot}:${node.id}`))}</group>;
 }
 
+let renderers = 0;
+
 export function createParametricRenderer(model: TankModelSpec): TankRenderer {
+  // Tells the baked batches of one model from another's, or from an older
+  // version of the same model after a hot reload.
+  const modelKey = `model${renderers++}`;
+  const paintKey = (slot: SlotKind, props: { color?: string; destroyed: boolean; destroyedColor: string }) =>
+    [modelKey, slot, props.destroyed ? `wreck:${props.destroyedColor}` : props.color].join('|');
   const HullComponent: TankRenderer['HullComponent'] = (props) => {
     const slot = <SlotRenderer slot="hull" nodes={model.slots.hull} geoProps={props} />;
     return props.merged
-      ? <MergedSlot rebuildKey={[props.color, props.destroyedColor, props.destroyed]} camouflage={props.camouflage} paintSeed={props.paintSeed} groundWear>{slot}</MergedSlot>
+      ? <MergedSlot lookKey={paintKey('hull', props)} camouflage={props.camouflage} paintSeed={props.paintSeed} groundWear>{slot}</MergedSlot>
       : slot;
   };
 
@@ -272,8 +272,11 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
     const layout = props.merged && props.travelRef ? (props.isLeft ? left : right) : undefined;
     const nodes = layout?.nodes ?? (props.isLeft ? model.slots.tracksLeft : model.slots.tracksRight);
     const slot = <SlotRenderer slot="tracks" nodes={nodes} trackProps={props} />;
+    const { color, roughness, metalness } = props.trackMat as THREE.MeshStandardMaterial;
+    const trackKey = [paintKey('tracks', { ...props, color: '' }), props.isLeft ? 'left' : 'right', layout ? 'rolling' : 'still',
+      color.getHexString(), roughness, metalness, JSON.stringify(props.trackFinish)].join('|');
     return props.merged
-      ? <MergedSlot rebuildKey={[props.isLeft, props.trackMat, props.trackFinish, props.destroyedColor, props.destroyed, props.travelRef, layout]}
+      ? <MergedSlot lookKey={trackKey}
           track={layout && { layout, props }}>{slot}</MergedSlot>
       : slot;
   };
@@ -286,7 +289,7 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
   const TurretComponent: TankRenderer['TurretComponent'] = (props) => {
     const slot = <SlotRenderer slot="turret" nodes={turret} geoProps={props} />;
     const shell = props.merged
-      ? <MergedSlot rebuildKey={[props.color, props.destroyedColor, props.destroyed]} camouflage={props.camouflage} paintSeed={props.paintSeed}>{slot}</MergedSlot>
+      ? <MergedSlot lookKey={paintKey('turret', props)} camouflage={props.camouflage} paintSeed={props.paintSeed}>{slot}</MergedSlot>
       : slot;
     if (!crew.length || props.destroyed) return shell;
     return <>{shell}<SlotRenderer slot="turret" nodes={crew} geoProps={props} /></>;
@@ -295,7 +298,7 @@ export function createParametricRenderer(model: TankModelSpec): TankRenderer {
   const GunComponent: TankRenderer['GunComponent'] = (props) => {
     const slot = <SlotRenderer slot="gun" nodes={model.slots.gun} gunProps={props} />;
     return props.merged
-      ? <MergedSlot rebuildKey={[props.color, props.destroyedColor, props.destroyed]} camouflage={props.camouflage} paintSeed={props.paintSeed} bare>{slot}</MergedSlot>
+      ? <MergedSlot lookKey={paintKey('gun', props)} camouflage={props.camouflage} paintSeed={props.paintSeed} bare>{slot}</MergedSlot>
       : slot;
   };
 

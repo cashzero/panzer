@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createEnvironment } from '../rendering/bakedEnvironment';
+import { linkPrograms, onProgramsLinked } from '../rendering/programLinks';
 
 /**
  * Neutral photographic stage for vehicle previews: a soft room environment
@@ -62,25 +64,31 @@ function createPadTexture() {
 }
 
 export function PreviewStudio({ shadows = true }: { shadows?: boolean }) {
-  const { gl, scene, camera } = useThree();
+  const { gl, scene, camera, setFrameloop } = useThree();
   const floor = useMemo(createFloorTexture, []);
   const pad = useMemo(createPadTexture, []);
 
   useLayoutEffect(() => {
-    const generator = new THREE.PMREMGenerator(gl);
-    const environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const environment = createEnvironment(gl, new RoomEnvironment(), 0.04);
     const previous = scene.environment;
     const previousIntensity = scene.environmentIntensity;
-    scene.environment = environment;
+    scene.environment = environment.texture;
     scene.environmentIntensity = 0.35;
-    generator.dispose();
-    gl.compile(scene, camera);
+    linkPrograms(gl, scene, camera, scene, true);
+    // Hold the first frame until the programs are ready: drawing sooner
+    // would freeze the whole page, not only the preview.
+    setFrameloop('never');
+    const cancel = onProgramsLinked(gl, () => {
+      environment.fill();
+      setFrameloop('always');
+    });
     return () => {
+      cancel();
       scene.environment = previous;
       scene.environmentIntensity = previousIntensity;
       environment.dispose();
     };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, setFrameloop]);
   useEffect(() => () => { floor.dispose(); pad.dispose(); }, [floor, pad]);
 
   return (
