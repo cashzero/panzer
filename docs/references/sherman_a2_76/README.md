@@ -64,6 +64,10 @@ node docs/references/sherman_a2_76/calibrate.mjs <original-model.json> <original
    - 車尾下半的排氣罩、拖鉤、拖環縮回履帶後緣內，拖環提高 0.15 m。
    - 置物箱貼齊尾艙。
 
+6. **2026-12-23 車尾重做**（[`refine-variant-rears.mjs`](../sherman/variant-rears.md)，在 pass 4 之後套用）：
+   - 甲板改為從 Z 0.1（砲塔座圈下方）緩降到車尾角 Y 1.635；前面幾輪的 Z −0.9 轉折與圖不符，甲板前段高出約 0.1 m。側板、車頂與甲板的裝甲板跟著改，座圈下加一圈固定環。
+   - pass 3、4 的「空氣濾清器」其實是備用履帶板架，已改正；置物架、柴油機格柵門、加油口、工具、吊環、尾燈、排氣百葉與拖鉤照圖重做。
+
 每輪都是「修改 → `capture.mjs <label>` → 看疊圖與純模型 → `verify.ts --landmarks <label>` → 決定下一輪」；pass 0、pass 3 與 pass 4 後各做了一次獨立的疊圖／斜視審查。
 
 ## 成果

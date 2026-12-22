@@ -282,6 +282,28 @@
         "parent": "hull"
       },
       {
+        "id": "hull-rear-apron",
+        "name": "Rear Plate Apron",
+        "zone": "hull",
+        "halfExtents": [
+          0.83,
+          0.147333,
+          0.025
+        ],
+        "position": [
+          0,
+          1.182211,
+          -2.922146
+        ],
+        "rotation": [
+          0.316824,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
         "id": "hull-rear-lower",
         "name": "Hull Rear Lower",
         "zone": "hull",
@@ -310,12 +332,12 @@
         "halfExtents": [
           0.035,
           0.3725,
-          1.3275
+          0.825
         ],
         "position": [
           1.363,
           1.7025,
-          0.4225
+          0.925
         ],
         "rotation": [
           0,
@@ -326,18 +348,18 @@
         "parent": "hull"
       },
       {
-        "id": "hull-side-right",
-        "name": "Hull Side Right",
+        "id": "hull-aft-side-0-left",
+        "name": "Hull Aft Side 1 Left",
         "zone": "hull",
         "halfExtents": [
           0.035,
-          0.3725,
-          1.3275
+          0.353534,
+          0.255
         ],
         "position": [
-          -1.363,
-          1.7025,
-          0.4225
+          1.363,
+          1.683534,
+          -0.15
         ],
         "rotation": [
           0,
@@ -345,6 +367,314 @@
           0
         ],
         "armorThickness": 76,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-aft-side-1-left",
+        "name": "Hull Aft Side 2 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.315414,
+          0.2575
+        ],
+        "position": [
+          1.363,
+          1.645414,
+          -0.6525
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 76,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-0-left",
+        "name": "Hull Engine Side 1 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.281845,
+          0.195
+        ],
+        "position": [
+          1.325,
+          1.611845,
+          -1.095
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-1-left",
+        "name": "Hull Engine Side 2 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.253017,
+          0.195
+        ],
+        "position": [
+          1.325,
+          1.583017,
+          -1.475
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-2-left",
+        "name": "Hull Engine Side 3 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.22419,
+          0.195
+        ],
+        "position": [
+          1.325,
+          1.55419,
+          -1.855
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-3-left",
+        "name": "Hull Engine Side 4 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.195362,
+          0.195
+        ],
+        "position": [
+          1.325,
+          1.525362,
+          -2.235
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-4-left",
+        "name": "Hull Engine Side 5 Left",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.162741,
+          0.245
+        ],
+        "position": [
+          1.325,
+          1.492741,
+          -2.665
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-side-right",
+        "name": "Hull Side Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.3725,
+          0.825
+        ],
+        "position": [
+          -1.363,
+          1.7025,
+          0.925
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 76,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-aft-side-0-right",
+        "name": "Hull Aft Side 1 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.353534,
+          0.255
+        ],
+        "position": [
+          -1.363,
+          1.683534,
+          -0.15
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 76,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-aft-side-1-right",
+        "name": "Hull Aft Side 2 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.315414,
+          0.2575
+        ],
+        "position": [
+          -1.363,
+          1.645414,
+          -0.6525
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 76,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-0-right",
+        "name": "Hull Engine Side 1 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.281845,
+          0.195
+        ],
+        "position": [
+          -1.325,
+          1.611845,
+          -1.095
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-1-right",
+        "name": "Hull Engine Side 2 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.253017,
+          0.195
+        ],
+        "position": [
+          -1.325,
+          1.583017,
+          -1.475
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-2-right",
+        "name": "Hull Engine Side 3 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.22419,
+          0.195
+        ],
+        "position": [
+          -1.325,
+          1.55419,
+          -1.855
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-3-right",
+        "name": "Hull Engine Side 4 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.195362,
+          0.195
+        ],
+        "position": [
+          -1.325,
+          1.525362,
+          -2.235
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
+        "parent": "hull"
+      },
+      {
+        "id": "hull-engine-side-4-right",
+        "name": "Hull Engine Side 5 Right",
+        "zone": "hull",
+        "halfExtents": [
+          0.035,
+          0.162741,
+          0.245
+        ],
+        "position": [
+          -1.325,
+          1.492741,
+          -2.665
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "armorThickness": 38,
         "parent": "hull"
       },
       {
@@ -480,238 +810,18 @@
         "parent": "hull"
       },
       {
-        "id": "hull-engine-side-0-left",
-        "name": "Hull Engine Side 0 Left",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.3505,
-          0.195
-        ],
-        "position": [
-          1.325,
-          1.6805,
-          -1.09
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-0-right",
-        "name": "Hull Engine Side 0 Right",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.3505,
-          0.195
-        ],
-        "position": [
-          -1.325,
-          1.6805,
-          -1.09
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-1-left",
-        "name": "Hull Engine Side 1 Left",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.3065,
-          0.195
-        ],
-        "position": [
-          1.325,
-          1.6365,
-          -1.47
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-1-right",
-        "name": "Hull Engine Side 1 Right",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.3065,
-          0.195
-        ],
-        "position": [
-          -1.325,
-          1.6365,
-          -1.47
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-2-left",
-        "name": "Hull Engine Side 2 Left",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.2625,
-          0.195
-        ],
-        "position": [
-          1.325,
-          1.5925,
-          -1.85
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-2-right",
-        "name": "Hull Engine Side 2 Right",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.2625,
-          0.195
-        ],
-        "position": [
-          -1.325,
-          1.5925,
-          -1.85
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-3-left",
-        "name": "Hull Engine Side 3 Left",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.2185,
-          0.195
-        ],
-        "position": [
-          1.325,
-          1.5485,
-          -2.23
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-3-right",
-        "name": "Hull Engine Side 3 Right",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.2185,
-          0.195
-        ],
-        "position": [
-          -1.325,
-          1.5485,
-          -2.23
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-4-left",
-        "name": "Hull Engine Side 4 Left",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.1745,
-          0.245
-        ],
-        "position": [
-          1.325,
-          1.5045,
-          -2.66
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
-        "id": "hull-engine-side-4-right",
-        "name": "Hull Engine Side 4 Right",
-        "zone": "hull",
-        "halfExtents": [
-          0.035,
-          0.1745,
-          0.245
-        ],
-        "position": [
-          -1.325,
-          1.5045,
-          -2.66
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "armorThickness": 38,
-        "parent": "hull"
-      },
-      {
         "id": "hull-roof",
         "name": "Hull Roof",
         "zone": "hull",
         "halfExtents": [
           1.36,
           0.025,
-          1.3225
+          0.8225
         ],
         "position": [
           0,
-          2.0500000000000003,
-          0.4225
+          2.05,
+          0.9225
         ],
         "rotation": [
           0,
@@ -728,15 +838,15 @@
         "halfExtents": [
           1.36,
           0.025,
-          0.975141
+          1.466595
         ],
         "position": [
           0,
-          1.830645,
-          -1.84436
+          1.830283,
+          -1.34625
         ],
         "rotation": [
-          -0.227567,
+          -0.150576,
           0,
           0
         ],
