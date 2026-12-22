@@ -6,7 +6,8 @@ geometry. This is a lighting and material upgrade, not a claim of AAA asset qual
 ## Pipeline
 
 - `src/rendering/BattlefieldLighting.tsx`: one sun direction for sky, direct light
-  and a PMREM environment baked once per mount.
+  and a PMREM environment baked once per mount, on the first frame drawn
+  (`bakedEnvironment.ts`; see "Loading" below).
 - `sunCascades.ts`: sun shadows in three cascades of 2048 px, each fitted round a
   depth slice of the view (to 26, 115 and 560 m at the 60 degree FOV; a zoomed
   sight stretches the slices up to three times) and snapped in light space. Texels
@@ -117,6 +118,30 @@ Vite so the renderer and its addons share the same runtime.
 - ambientCG Grass004 and Poly Haven dry mud, gravel and aerial grass, CC0.
   Asset sources, authors and redistribution notice: `public/assets/terrain/README.md`.
   Seven maps are served locally; no remote service is needed during gameplay.
+
+## Loading
+
+The first draw that uses an unfinished shader program freezes the page until the
+driver has linked it, and so does any other question to a driver with programs
+queued (a new WebGL context, a large upload). The battle needs about 70 programs,
+so everything submits them early and then polls:
+
+- `programLinks.ts` submits the colour, shadow and post-processing programs of a
+  subtree (`linkPrograms`, `linkPass`), reports when they are usable
+  (`onProgramsLinked`) and keeps each one for the life of its WebGL context, so a
+  new map reuses the programs of the last. `<Linked>` does this for its children.
+- While the player is planning, `Battlefield` (`GameScene.tsx`) mounts the hidden
+  battle one part per idle frame: land, effects, one parked tank of each look
+  (`TankRehearsal.tsx`), then the details. It ends with a few hidden frames
+  (`rehearseDraws`) that upload buffers and exercise every pass. Deploying earlier
+  mounts the rest at once, and the details follow after the battle has drawn.
+- Tanks of the same type and paint share their merged geometry (`MergedSlot.tsx`).
+  `lookKey` must name everything the parts depend on.
+- New scenery or effects belong inside a `<Linked>`, or their programs link during
+  play. `createEnvironment` relies on private `PMREMGenerator` steps; if a Three.js
+  upgrade renames them it bakes in one blocking go.
+
+Timings: `docs/perf/README.md`.
 
 ## Validation and limits
 

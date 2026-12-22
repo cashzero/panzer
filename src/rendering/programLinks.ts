@@ -7,6 +7,23 @@ import * as THREE from 'three';
  * then waits by polling.
  */
 
+const kept = new WeakSet<object>();
+
+/**
+ * Hold on to every program for as long as its WebGL context lives. Three
+ * deletes one with its last material, so replacing the map threw away what
+ * the next map was about to ask for, and could delete a program while its
+ * completion was still being polled, which the driver reports as an error.
+ * The game only has some eighty of them.
+ */
+function keepPrograms(gl: THREE.WebGLRenderer) {
+  for (const program of gl.info.programs ?? []) {
+    if (kept.has(program)) continue;
+    kept.add(program);
+    program.usedTimes++;
+  }
+}
+
 /** Three keys a program on its output: the composer's linear HDR targets, or the canvas. */
 function withOutput(gl: THREE.WebGLRenderer, toCanvas: boolean, work: () => void) {
   const previous = gl.getRenderTarget();
@@ -14,6 +31,7 @@ function withOutput(gl: THREE.WebGLRenderer, toCanvas: boolean, work: () => void
   try {
     gl.setRenderTarget(target);
     work();
+    keepPrograms(gl);
   } finally {
     gl.setRenderTarget(previous);
     target?.dispose();
@@ -90,12 +108,12 @@ export function linkPass(gl: THREE.WebGLRenderer, pass: object, toCanvas = false
 export function onProgramsLinked(gl: THREE.WebGLRenderer, done: () => void) {
   const context = gl.getContext();
   const parallel = context.getExtension('KHR_parallel_shader_compile');
+  keepPrograms(gl);
   const pending = new Set(parallel ? gl.info.programs : []);
   const check = () => {
     if (!context.isContextLost()) {
       for (const entry of pending) {
-        // A program is null again after its last material was disposed.
-        if (entry.program && !context.getProgramParameter(entry.program as WebGLProgram, parallel!.COMPLETION_STATUS_KHR)) {
+        if (!context.getProgramParameter(entry.program as WebGLProgram, parallel!.COMPLETION_STATUS_KHR)) {
           frame = requestAnimationFrame(check);
           return;
         }
