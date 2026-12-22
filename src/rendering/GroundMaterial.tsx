@@ -167,7 +167,7 @@ export function GroundMaterial({ textures }: { textures: THREE.Texture[] }) {
       map: textures[0], normalMap: textures[1], normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 1, metalness: 0, specularIntensity: 0, dithering: true,
     });
-    ground.customProgramCacheKey = () => 'ground-splat-hex-v8';
+    ground.customProgramCacheKey = () => 'ground-splat-hex-v9';
     ground.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, {
         macroAlbedo: { value: textures[6] },
@@ -241,19 +241,22 @@ export function GroundMaterial({ textures }: { textures: THREE.Texture[] }) {
         // the brick red out of the gravel so roads read as packed dirt.
         float groundLuma = dot(groundColor, vec3(0.2126, 0.7152, 0.0722));
         vec3 dryGrass = mix(vec3(groundLuma), groundColor, 0.8) * vec3(1.04, 0.98, 0.82);
-        vec3 dirtRoad = mix(vec3(groundLuma), groundColor, 0.4) * vec3(1.1, 1.05, 0.96);
+        vec3 dirtRoad = mix(vec3(groundLuma), groundColor, 0.18) * vec3(1.09, 1.045, 0.86);
         // Two worn strips on either side of the lane. Follow the same signed
         // distance as the verge, so bends and junctions need no extra mesh.
         float wheelPath = -roadDistance + 0.48 * (meadowValue(groundUv / 4.3) - 0.5) + edgeNoise * 0.6;
         float rutDistance = min(abs(wheelPath - 1.25), abs(wheelPath - 2.85));
-        float wheelWear = roadWeight * patternFade(roadDistance, 0.86);
-        if (wheelWear > 0.0) wheelWear *= roadContinuity(splatUv);
-        wheelWear *= 1.0 - smoothstep(16.0, 88.0, length(vViewPosition));
+        float laneWear = roadWeight * patternFade(roadDistance, 3.2);
+        if (laneWear > 0.0) laneWear *= roadContinuity(splatUv);
+        float wheelWear = laneWear * patternFade(roadDistance, 0.86);
+        wheelWear *= 1.0 - smoothstep(60.0, 240.0, length(vViewPosition));
         float rut = (1.0 - smoothstep(0.035, 0.41, rutDistance)) * wheelWear;
-        float dust = meadowValueB(groundUv * 0.84 + 23.0);
+        float dust = meadowValueB(groundUv * 0.84 + 23.0) * 0.5 + meadowValue(groundUv * 0.21 - 9.0) * 0.5;
         float shoulder = smoothstep(-1.0, 0.6, roadDistance + edgeNoise);
-        dirtRoad *= mix(vec3(0.85, 0.76, 0.65), vec3(1.36, 1.31, 1.18), dust);
-        dirtRoad *= 1.0 - shoulder * 0.24 - rut * (0.08 + 0.19 * dust);
+        dirtRoad *= mix(vec3(0.9, 0.86, 0.79), vec3(1.26, 1.23, 1.15), dust);
+        dirtRoad *= 1.0 - shoulder * 0.24 - rut * (0.13 + 0.17 * dust);
+        // Grass holds on along the crown of the lane, between the wheels.
+        float crown = smoothstep(3.3, 4.1, wheelPath) * laneWear * smoothstep(0.35, 0.75, meadowValue(groundUv / 2.6 + 5.0) + edgeNoise);
         float rutHeight = -0.018 * rut;
 
         // Pasture changes over tens of metres, from lush green to sun-dried straw.
@@ -269,6 +272,7 @@ export function GroundMaterial({ textures }: { textures: THREE.Texture[] }) {
           * smoothstep(0.55, 0.68, meadowValue(groundUv / 150.0 - 3.0)) * patternFade(trackNoise, 0.05);
         pasture = mix(pasture, dirtRoad * 0.95, track * 0.55);
         groundColor = mix(groundColor, pasture, grassWeight);
+        dirtRoad = mix(dirtRoad, lushGrass * 0.92, crown * 0.42);
         groundColor = mix(groundColor, dirtRoad, roadWeight);
 
         // Farmland. Rows run along each plot's long side.

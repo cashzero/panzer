@@ -13,15 +13,17 @@ const material = (color: string, roughness = 0.96, extra: THREE.MeshStandardMate
 
 // Period palette for Norman and Picard farms: lime render, silvered oak,
 // Caen limestone, Picard brick, weathered clay tile, slate and old thatch.
+// Red walls and roofs stay dark and brown: in full sun the tone mapper bleaches
+// a brighter red to salmon pink.
 const MATERIALS: Record<ArchitectureMaterial, THREE.MeshStandardMaterial> = {
   render: material('#c4b898'),
   daub: material('#a8936f', 1),
-  oak: material('#3b2d22', 1),
+  oak: material('#5a4b3c', 1),
   limestone: material('#b3a88e'),
   rubble: material('#7a7261', 1),
-  brick: material('#8c4d3a'),
+  brick: material('#74452f'),
   dressing: material('#cdc2a6', 0.95),
-  tile: material('#7e4b37', 0.9),
+  tile: material('#6b4530', 0.9),
   slate: material('#434b50', 0.82),
   // Old thatch weathers to a grey-brown; only fresh straw is golden.
   thatch: material('#5f5440', 1),
@@ -54,7 +56,7 @@ for (const [role, value] of Object.entries(MATERIALS) as Array<[ArchitectureMate
   if (role === 'glass' || role === 'water') continue;
   const pattern = PATTERNS[role];
   value.onBeforeCompile = pattern ? createMasonryPattern(pattern) : masonryWeathering;
-  value.customProgramCacheKey = () => pattern ? 'masonry-pattern-v2' : 'masonry-weathering-v1';
+  value.customProgramCacheKey = () => pattern ? 'masonry-pattern-v3' : 'masonry-weathering-v1';
 }
 
 interface MaterialBatch {

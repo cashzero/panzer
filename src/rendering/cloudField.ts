@@ -53,18 +53,42 @@ float sunCloudShade( vec2 world, float drift ) {
 }
 `;
 
-// A small repeating lattice. The GPU interpolates eight corners per lookup.
+// Two repeating noises in one volume, interpolated by the GPU. Red is a plain
+// lattice, one texel per unit. Green holds rounded cells, eight texels across:
+// packed spheres with creases between them, the cauliflower heads of cumulus.
 // Only the sky samples this texture. Ground shadows keep the two broad octaves.
 const LATTICE_SIZE = 64;
+const PUFF_CELL = 8;
 export function createCloudNoise() {
   let seed = 7117;
-  const data = new Uint8Array(LATTICE_SIZE ** 3);
-  for (let i = 0; i < data.length; i++) {
-    seed = (seed * 16807) % 2147483647;
-    data[i] = seed >>> 23;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const size = LATTICE_SIZE;
+  const data = new Uint8Array(size ** 3 * 2);
+  for (let i = 0; i < data.length; i += 2) data[i] = random() * 256;
+  const cells = size / PUFF_CELL;
+  const points = Float32Array.from({ length: cells ** 3 * 3 }, random);
+  const wrap = (i: number) => (i + cells) % cells;
+  for (let cz = 0; cz < cells; cz++) for (let cy = 0; cy < cells; cy++) for (let cx = 0; cx < cells; cx++) {
+    // The 27 feature points that can be nearest to any texel of this cell.
+    const near: number[] = [];
+    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const at = ((wrap(cz + k) * cells + wrap(cy + j)) * cells + wrap(cx + i)) * 3;
+      near.push(i + points[at], j + points[at + 1], k + points[at + 2]);
+    }
+    for (let z = 0; z < PUFF_CELL; z++) for (let y = 0; y < PUFF_CELL; y++) for (let x = 0; x < PUFF_CELL; x++) {
+      const px = (x + 0.5) / PUFF_CELL, py = (y + 0.5) / PUFF_CELL, pz = (z + 0.5) / PUFF_CELL;
+      let nearest = 4;
+      for (let n = 0; n < near.length; n += 3) {
+        const dx = near[n] - px, dy = near[n + 1] - py, dz = near[n + 2] - pz;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d < nearest) nearest = d;
+      }
+      const texel = ((cz * PUFF_CELL + z) * size + cy * PUFF_CELL + y) * size + cx * PUFF_CELL + x;
+      data[texel * 2 + 1] = 255 * Math.max(0, 1 - Math.sqrt(nearest));
+    }
   }
-  const texture = new THREE.Data3DTexture(data, LATTICE_SIZE, LATTICE_SIZE, LATTICE_SIZE);
-  texture.format = THREE.RedFormat;
+  const texture = new THREE.Data3DTexture(data, size, size, size);
+  texture.format = THREE.RGFormat;
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
   texture.needsUpdate = true;
@@ -74,56 +98,82 @@ export function createCloudNoise() {
 /** Integrate a layer of cumulus front to back, in linear light before bloom. */
 export const CLOUD_SKY_GLSL = /* glsl */ `
   uniform highp sampler3D cloudNoiseVolume;
-  uniform float cloudDrift;
+  uniform float cloudDrift, cloudStagger;
   ${CLOUD_FIELD_GLSL}
+
+  const float CLOUD_DEPTH = 760.0;
+  const float CLOUD_UNIT = ${CLOUD_SCALE.toFixed(1)};
 
   float billow(vec3 p) {
     return textureLod(cloudNoiseVolume, p / ${LATTICE_SIZE.toFixed(1)}, 0.0).r - 0.5;
   }
+  float puff(vec3 p) {
+    return textureLod(cloudNoiseVolume, p / ${(LATTICE_SIZE / PUFF_CELL).toFixed(1)}, 0.0).g - 0.46;
+  }
+  // Signed cover at height h (0 at the base, 1 at the top): a level base, and
+  // a crown that rises only where the field is dense.
+  float cloudCover(vec2 p, float h) {
+    return sunCloudField(p) - ${CLOUD_EDGE[0].toFixed(3)} - (1.0 - smoothstep(0.0, 0.12, h)) * 0.2 - h * h * 0.31;
+  }
 
   vec3 cloudSky(vec3 sky, vec3 ray, vec3 sun, float toward) {
-    if (ray.y < 0.06 || cloudDrift <= 0.0) return sky;
+    if (ray.y < 0.05 || cloudDrift <= 0.0) return sky;
     const float altitude = ${CLOUD_ALTITUDE.toFixed(1)};
-    const float scale = ${CLOUD_SCALE.toFixed(1)};
-    const float depth = 435.0;
-    const int steps = 26;
-    // Stagger ray starts with a fixed subpixel pattern. Locking the samples
-    // to identical heights produces horizontal shelves at grazing angles.
-    float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    // Stagger the ray starts from pixel to pixel and from frame to frame.
+    // Samples locked to the same heights make shelves at grazing angles.
+    float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + cloudStagger);
     float reach = (altitude - cameraPosition.y) / ray.y;
     if (reach <= 0.0) return sky;
     // Centre the volume over its projected shadow. Looking toward the sun
     // from a patch of land passes through that same patch of the field.
     vec2 origin = sunCloudPoint(cameraPosition.xz - sun.xz * (altitude / sun.y), cloudDrift);
-    float stride = depth / (ray.y * float(steps));
-    float air = smoothstep(0.06, 0.245, ray.y) * exp(-reach / 18400.0);
+    float path = CLOUD_DEPTH / ray.y;
+    // Step length grows with distance, so it stays about the same on screen.
+    float fine = 24.0 + reach * 0.0062;
+    float air = smoothstep(0.05, 0.21, ray.y) * exp(-reach / 19500.0);
     float forwardLight = pow(max(toward, 0.0), 10.0);
     float transmission = 1.0;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < steps; i++) {
-      float h = (float(i) + jitter) / float(steps);
-      vec2 p = origin + ray.xz * (reach + (h - 0.5) * depth / ray.y) / scale;
-      float field = sunCloudField(p);
-      // A relatively level base and a crown that rises only in dense cells.
-      float profile = (1.0 - smoothstep(0.0, 0.17, h)) * 0.24 + h * h * 0.32;
-      float base = field - ${CLOUD_EDGE[0].toFixed(3)} - profile;
-      if (base < -0.28) continue;
-      vec3 q = vec3(p.x, h * depth / scale, p.y) * 7.4;
-      // Round the lobes and break up the lattice at their rim.
-      q += billow(q * 0.75 + 4.37) * vec3(0.86, 0.64, -0.97);
-      float detail = billow(q) * 0.255 + billow(q * 2.37) * 0.135 + billow(q * 6.19) * 0.062;
-      float density = smoothstep(-0.046, 0.18, base + detail);
-      if (density < 0.001) continue;
-      // A second sample along the light ray darkens the underside and
-      // picks out the sunlit edges of each billow.
-      float ahead = sunCloudField(p + sun.xz * 0.095) + billow(q + sun * 0.70) * 0.255;
-      float light = smoothstep(-0.22, 0.21, field + detail - ahead + (h - 0.45) * 0.48);
-      vec3 source = mix(vec3(0.095, 0.145, 0.23), vec3(1.10, 1.055, 0.99), light);
-      source += vec3(1.0, 0.84, 0.6) * forwardLight * (1.0 - density) * 1.05;
-      float opacity = 1.0 - exp(-density * stride * 0.011);
-      sum += transmission * opacity * source;
-      transmission *= 1.0 - opacity;
-      if (transmission < 0.012) break;
+    float along = fine * jitter;
+    for (int i = 0; i < 42; i++) {
+      if (along > path || transmission < 0.02) break;
+      float h = along / path;
+      vec2 p = origin + ray.xz * (reach + along - 0.5 * path) / CLOUD_UNIT;
+      float cover = cloudCover(p, h);
+      // Clear air: the field changes by at most about its own value per
+      // half unit, so the ray can cross most of the gap in one stride.
+      if (cover < -0.2) {
+        along += clamp((-cover - 0.17) * CLOUD_UNIT * 0.55, fine, path * 0.2);
+        continue;
+      }
+      vec3 q = vec3(p.x, h * CLOUD_DEPTH / CLOUD_UNIT, p.y) * 5.2;
+      // Bend the cells so their packing never shows.
+      q += billow(q * 0.9 + 4.37) * vec3(0.9, 0.5, -0.9);
+      float broad = puff(q) * 0.34;
+      float rim = puff(q * 2.6 + 1.7) * 0.17 + puff(q * 6.3 + 3.1) * 0.08;
+      float density = smoothstep(0.0, 0.12, cover + broad + rim - 0.045);
+      if (density > 0.002) {
+        // Three samples toward the sun: how much cloud the light crossed.
+        // They darken the base and the far side of every head.
+        float crossed = 0.0;
+        int samples = transmission > 0.4 ? 3 : 2;
+        for (int k = 0; k < samples; k++) {
+          float d = k == 0 ? 45.0 : k == 1 ? 130.0 : 300.0;
+          float high = h + sun.y * d / CLOUD_DEPTH;
+          if (high > 1.0) break;
+          vec3 lifted = q + sun * d / CLOUD_UNIT * 5.2;
+          crossed += clamp(cloudCover(p + sun.xz * d / CLOUD_UNIT, high) + puff(lifted) * 0.34 + 0.02, 0.0, 0.2) * (k == 0 ? 3.0 : k == 1 ? 5.0 : 7.0);
+        }
+        // Light scattered many times still filters deep into the cloud.
+        float light = max(exp(-crossed * 2.6), 0.42 * exp(-crossed * 0.7));
+        vec3 source = mix(vec3(0.20, 0.235, 0.30), vec3(0.43, 0.475, 0.545), smoothstep(0.0, 0.75, h));
+        source += vec3(0.83, 0.765, 0.68) * light;
+        source += vec3(1.0, 0.84, 0.6) * forwardLight * (1.0 - density) * 1.05;
+        float opacity = 1.0 - exp(-density * fine * 0.021);
+        sum += transmission * opacity * source;
+        transmission *= 1.0 - opacity;
+      }
+      along += fine;
     }
     // Extinguish the small HDR sun disc even where the far cloud colour
     // has faded into the haze, so it cannot shine through dense overcast.

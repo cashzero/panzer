@@ -31,10 +31,20 @@ geometry. This is a lighting and material upgrade, not a claim of AAA asset qual
   field has its cloud between that field and the sun. The chunk has no uniform of
   its own: the drift distance travels in the first cascade's unused `shadow.radius`,
   and 0 switches cloud shadows off (map mode).
-- Sky clouds: the Sky addon's flat cloud layer is off. The patched sky shader adds
-  three finer billow octaves near the zenith, lights each cloud by how much cloud
-  lies toward the sun (bright sunward edges, grey bases and far sides, a glow on
-  thin edges near the sun) and sinks distant cloud into the haze.
+- Sky clouds: the Sky addon's flat cloud layer is off. The patched sky shader marches
+  a 760 m deep layer whose cover comes from the shared field, with a level base and
+  heads that rise only where the field is dense. Rounded cells (inverted Worley noise,
+  the green channel of `createCloudNoise`) carve the heads. The ray strides through
+  clear air and takes short steps, scaled with distance, near cloud. Up to three
+  samples toward the sun darken the base and far sides.
+- `skyAccumulator.ts`: the march is too dear to run for every pixel (3.7 ms at
+  1600x900 on a GTX 1650), so each frame marches one pixel in every 2 x 2 block of a
+  sky image at 0.7 of native resolution and takes the rest from the previous image,
+  looked up by view direction. Only rotation and zoom matter at that distance, so
+  nothing ghosts. Each frame staggers the ray starts differently, and blending
+  averages the stagger away. Leaving map mode or resizing discards the old image.
+- The lowest few degrees of sky fade into `aerialTint`, the same colour the distance
+  haze takes in that direction, so the land meets the sky without an edge.
 - `BattlefieldPostProcessing.tsx`: N8AO Medium at half resolution, high-threshold
   bloom, OutputPass (ACES and sRGB exactly once), SMAA, then the finishing pass. The
   HTML HUD stays sharp.
@@ -168,6 +178,14 @@ zoomed), where they fade out.
   would see degenerate quads, so every foliage mesh sets a `customDepthMaterial`
   with the same billboard; the shadow pass still copies `map` and `alphaTest` in.
   Bounding spheres are padded by the largest card, because positions are centres.
+- Broadleaf crowns (`buildCrown`): 45% of a card's normal follows its own lobe and
+  lobes darken underneath, so a crown reads as boughs with gaps between them. All
+  broadleaf trees share one mesh; the vertex shader pushes the boughs about by a slow
+  wave seeded from the instance position (`CROWN_BEND` pads the bounds for it), in the
+  colour and depth passes alike, so outlines differ without extra draw calls.
+- Red building materials stay dark and brown (`BuildingRenderer.tsx`): in full sun
+  ACES bleaches a brighter red to salmon pink. The same applies to light passing
+  through leaves, which is why `FOLIAGE_GLOW` is low.
 - `woodland.ts` rasterises a 1024 px woodland-floor mask from tree habitats, then
   box-blurs it twice so wood edges curve instead of scalloping; the ground shader
   and the grass grid both read it, keyed on the tree layout so knockdowns do not

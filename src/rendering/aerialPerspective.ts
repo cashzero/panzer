@@ -27,14 +27,27 @@ const AERIAL_TOWARD = new THREE.Vector3(1.14, 1.05, 0.9);
 
 const glslVec3 = (v: THREE.Vector3) => `vec3(${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)})`;
 
+/** GLSL: `aerialTint(direction, haze)` colours the haze by world view direction. The sky reads it too. */
+export const AERIAL_INSCATTER_GLSL = /* glsl */ `
+  const vec3 AERIAL_SUN = ${glslVec3(SUN_DIRECTION)};
+  const vec3 AERIAL_AWAY = ${glslVec3(AERIAL_AWAY)};
+  const vec3 AERIAL_TOWARD = ${glslVec3(AERIAL_TOWARD)};
+
+  vec3 aerialTint(vec3 direction, vec3 haze) {
+    float toward = dot(direction, AERIAL_SUN);
+    // Broad day-side warmth plus a forward-scatter glow near the sun.
+    float side = toward * 0.5 + 0.5;
+    float glow = pow(max(toward, 0.0), 5.0);
+    return haze * mix(AERIAL_AWAY, AERIAL_TOWARD, clamp(side * side * 0.6 + glow * 0.4, 0.0, 1.0));
+  }
+`;
+
 /**
  * Shared GLSL for any shader that fogs by hand. Needs the `viewMatrix` and
  * `cameraPosition` uniforms three declares for every non-raw shader.
  */
 export const AERIAL_PERSPECTIVE_GLSL = /* glsl */ `
-  const vec3 AERIAL_SUN = ${glslVec3(SUN_DIRECTION)};
-  const vec3 AERIAL_AWAY = ${glslVec3(AERIAL_AWAY)};
-  const vec3 AERIAL_TOWARD = ${glslVec3(AERIAL_TOWARD)};
+  ${AERIAL_INSCATTER_GLSL}
 
   // View-space offset to world space: the transpose undoes the view rotation.
   vec3 aerialWorldOffset(vec3 viewPosition) {
@@ -52,12 +65,7 @@ export const AERIAL_PERSPECTIVE_GLSL = /* glsl */ `
   }
 
   vec3 aerialInscatter(vec3 viewPosition, vec3 haze) {
-    vec3 direction = normalize(aerialWorldOffset(viewPosition));
-    float toward = dot(direction, AERIAL_SUN);
-    // Broad day-side warmth plus a forward-scatter glow near the sun.
-    float side = toward * 0.5 + 0.5;
-    float glow = pow(max(toward, 0.0), 5.0);
-    return haze * mix(AERIAL_AWAY, AERIAL_TOWARD, clamp(side * side * 0.6 + glow * 0.4, 0.0, 1.0));
+    return aerialTint(normalize(aerialWorldOffset(viewPosition)), haze);
   }
 `;
 

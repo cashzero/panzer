@@ -81,7 +81,7 @@ const patternFragment = /* glsl */ `
       vec3 wallTone = base * mix(vec3(0.86, 0.9, 0.92), vec3(1.08, 1.0, 0.94), batch);
       vec3 brick = wallTone * (0.84 + tone * 0.3) * mix(vec3(1.0), vec3(0.62, 0.55, 0.55), step(0.9, tone) * cellDetail);
       relief = (tone * 0.009 - joint * 0.006) * detail;
-      vec3 mortar = vec3(0.4, 0.36, 0.31);
+      vec3 mortar = vec3(0.27, 0.235, 0.185);
       vec3 distant = mix(wallTone * 0.99, mortar, bondShare(vec2(0.235, 0.075), 0.016));
       diffuseColor.rgb = mix(distant, mix(brick, mortar, joint), detail);
     } else if (masonryPattern == 2) {

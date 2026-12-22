@@ -99,24 +99,32 @@ function createBranchGeometry(): THREE.BufferGeometry {
   }));
 }
 
+// Boughs spread well past the trunk and hang low round it, with a separate
+// head on top. The lowest leaves stay above turret height: a tank under the
+// trees is seen, as the sight rules have it.
+const BROADLEAF_SHAPE = { center: [0, 5.6, 0], radii: [3.3, 3.2, 3.3] } as { center: [number, number, number]; radii: [number, number, number] };
+
 function createDeciduousCanopyGeometry(): THREE.BufferGeometry {
-  // A main crown with three offset lobes, so the silhouette is not a ball.
   return buildCrown([
-    { center: [0, 5.85, 0], radii: [2.3, 1.8, 2.3], cards: 16, size: [1.7, 2.3] },
-    { center: [1.15, 5.05, 0.45], radii: [1.45, 1.15, 1.45], cards: 6, size: [1.4, 1.9] },
-    { center: [-0.95, 5.3, -0.75], radii: [1.5, 1.25, 1.5], cards: 6, size: [1.4, 1.9] },
-    { center: [0.2, 6.75, -0.3], radii: [1.35, 0.95, 1.35], cards: 4, size: [1.3, 1.7] },
-  ], { center: [0, 5.75, 0], radii: [2.9, 2.3, 2.9] }, 7331);
+    { center: [0, 5.75, 0], radii: [2.4, 2.1, 2.4], cards: 11, size: [1.8, 2.35] },
+    { center: [0.25, 7.3, -0.2], radii: [1.55, 1.2, 1.55], cards: 5, size: [1.4, 1.85] },
+    { center: [-1.5, 4.95, 0.4], radii: [1.5, 1.2, 1.5], cards: 5, size: [1.35, 1.8] },
+    { center: [1.55, 5.3, 0.55], radii: [1.5, 1.25, 1.5], cards: 5, size: [1.35, 1.8] },
+    { center: [0.25, 5.0, -1.6], radii: [1.5, 1.2, 1.4], cards: 5, size: [1.35, 1.8] },
+    { center: [-0.7, 6.5, 1.1], radii: [1.35, 1.1, 1.35], cards: 4, size: [1.3, 1.75] },
+    { center: [0.4, 4.35, 1.25], radii: [1.25, 0.75, 1.25], cards: 3, size: [1.15, 1.5] },
+  ], BROADLEAF_SHAPE, 7331);
 }
 
-/** Far and forest-interior crown: the same shape from about a third of the cards. */
+/** Far and forest-interior crown: the same boughs from about a third of the cards. */
 function createDeciduousLiteCanopyGeometry(): THREE.BufferGeometry {
   return buildCrown([
-    { center: [0, 5.85, 0], radii: [2.3, 1.8, 2.3], cards: 6, size: [2.4, 3.0] },
-    { center: [1.15, 5.05, 0.45], radii: [1.45, 1.15, 1.45], cards: 2, size: [2.0, 2.5] },
-    { center: [-0.95, 5.3, -0.75], radii: [1.5, 1.25, 1.5], cards: 2, size: [2.0, 2.5] },
-    { center: [0.2, 6.75, -0.3], radii: [1.35, 0.95, 1.35], cards: 1, size: [1.9, 2.3] },
-  ], { center: [0, 5.75, 0], radii: [2.9, 2.3, 2.9] }, 7331);
+    { center: [0, 5.75, 0], radii: [2.4, 2.1, 2.4], cards: 5, size: [2.5, 3.1] },
+    { center: [0.25, 7.3, -0.2], radii: [1.55, 1.2, 1.55], cards: 2, size: [2.0, 2.5] },
+    { center: [-1.5, 4.95, 0.4], radii: [1.5, 1.2, 1.5], cards: 2, size: [2.0, 2.4] },
+    { center: [1.55, 5.3, 0.55], radii: [1.5, 1.25, 1.5], cards: 2, size: [2.0, 2.4] },
+    { center: [0.25, 5.0, -1.6], radii: [1.5, 1.2, 1.4], cards: 1, size: [2.2, 2.6] },
+  ], BROADLEAF_SHAPE, 7331);
 }
 
 function createConiferLiteCanopyGeometry(): THREE.BufferGeometry {
@@ -283,7 +291,8 @@ function treeTrunkColor(tree: TreeInstance) {
 function treeLeafColor(tree: TreeInstance) {
   if (tree.type === 'deciduous') {
     const leafVariation = visualNoise(tree, 21);
-    return _color.setHSL(0.22 + leafVariation * 0.025, 0.1 + leafVariation * 0.06, 0.76 + leafVariation * 0.1);
+    // Oak, elm and lime side by side: some crowns deep green, some paler and yellower.
+    return _color.setHSL(0.27 - leafVariation * 0.075, 0.13 + visualNoise(tree, 22) * 0.1, 0.66 + leafVariation * 0.18);
   }
   const leafVariation = visualNoise(tree, 31);
   return _color.setHSL(0.35 + leafVariation * 0.018, 0.1 + leafVariation * 0.055, 0.72 + leafVariation * 0.09);

@@ -89,9 +89,16 @@ function finish(builder: Builder) {
   return geometry;
 }
 
+/** Furthest an instanced crown's own bend moves a card, in model units (see `billboardVertex`). */
+const CROWN_BEND = 0.65;
+/** Share of a card's normal that follows its own lobe rather than the whole crown. */
+const LOBE_RELIEF = 0.45;
+
 /**
- * Broadleaf crown: cards spread over the lobes, shaded as one ellipsoid.
- * `shape` is the enclosing ellipsoid used for normals and occlusion.
+ * Broadleaf crown: cards spread over the lobes. `shape` is the enclosing
+ * ellipsoid. It gives the crown one sunlit and one shaded side; each lobe then
+ * turns the light its own way and darkens underneath, so the crown reads as
+ * boughs with gaps between them and not as a ball.
  */
 export function buildCrown(lobes: CrownLobe[], shape: { center: [number, number, number]; radii: [number, number, number] }, seed: number) {
   const random = seeded(seed);
@@ -99,20 +106,29 @@ export function buildCrown(lobes: CrownLobe[], shape: { center: [number, number,
   const shapeCenter = new THREE.Vector3(...shape.center);
   const shapeRadii = new THREE.Vector3(...shape.radii);
   const local = new THREE.Vector3();
+  const bough = new THREE.Vector3();
+  let lobe = lobes[0];
   const shade: Shade = (point) => {
     local.subVectors(point, shapeCenter).divide(shapeRadii);
     const depth = Math.min(1, local.length());
     const normal = new THREE.Vector3(local.x / shapeRadii.x, local.y / shapeRadii.y, local.z / shapeRadii.z).normalize();
     // Interior and underside leaves sit in the crown's own shade.
     const height = THREE.MathUtils.clamp(local.y * 0.5 + 0.5, 0, 1);
-    return { normal, occlusion: THREE.MathUtils.lerp(0.5, 1, depth * 0.55 + height * 0.45) };
+    bough.set(
+      (point.x - lobe.center[0]) / lobe.radii[0],
+      (point.y - lobe.center[1]) / lobe.radii[1],
+      (point.z - lobe.center[2]) / lobe.radii[2],
+    );
+    const underside = THREE.MathUtils.clamp(0.5 - bough.y * 0.6, 0, 1);
+    normal.lerp(bough.normalize(), LOBE_RELIEF).normalize();
+    return { normal, occlusion: THREE.MathUtils.lerp(0.5, 1, depth * 0.55 + height * 0.45) * (1 - 0.34 * underside) };
   };
   const up = new THREE.Vector3(0, 1, 0);
   const direction = new THREE.Vector3();
   const tangent = new THREE.Vector3();
   const bitangent = new THREE.Vector3();
   const center = new THREE.Vector3();
-  for (const lobe of lobes) {
+  for (lobe of lobes) {
     for (let i = 0; i < lobe.cards; i++) {
       // Fibonacci sphere with jitter: even coverage without visible rows.
       const t = (i + 0.5) / lobe.cards;
@@ -128,9 +144,11 @@ export function buildCrown(lobes: CrownLobe[], shape: { center: [number, number,
       tangent.crossVectors(Math.abs(direction.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up, direction).normalize();
       bitangent.crossVectors(direction, tangent).normalize();
       const size = lobe.size[0] + random() * (lobe.size[1] - lobe.size[0]);
-      pushCard(builder, center, size, size, random() * Math.PI * 2, tangent, bitangent, shade);
+      const stretch = 0.84 + random() * 0.32;
+      pushCard(builder, center, size * stretch, size / stretch, random() * Math.PI * 2, tangent, bitangent, shade);
     }
   }
+  builder.maxHalfSize += CROWN_BEND;
   return finish(builder);
 }
 
@@ -180,13 +198,25 @@ export function buildConiferCrown(tiers: ConiferTier[]) {
 // turned from the sun, extra when seen against the sun, and what still gets
 // through where the shadow map says shade.
 const FOLIAGE_THROUGH = 0.3;
-const FOLIAGE_GLOW = 0.9;
-const FOLIAGE_SHADE_LEAK = 0.48;
+// Kept low enough that a hedge against the sun stays green: brighter, the tone
+// mapper turned its sunlit leaf cards cream beside the shaded ones.
+const FOLIAGE_GLOW = 0.42;
+const FOLIAGE_SHADE_LEAK = 0.6;
 
 /** Seconds of wind, shared by every foliage material; whoever owns the weather advances it. */
 export const foliageWind = { value: 0 };
 
 const billboardVertex = /* glsl */ `
+  #if defined(USE_INSTANCING) && !defined(FOLIAGE_UPRIGHT)
+  {
+    // One crown mesh serves every broadleaf. Push its boughs about by a
+    // smooth wave that differs from tree to tree, so no two share an outline.
+    // Scrub sits below the ramp and keeps its shape.
+    float own = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+    transformed += sin(transformed.yzx * vec3(0.7, 0.55, 0.75) + own * vec3(1.0, 2.0, 3.0))
+      * vec3(0.6, 0.4, 0.6) * smoothstep(1.8, 4.2, transformed.y);
+  }
+  #endif
   vec4 cardCenter = vec4(transformed, 1.0);
   float cardScale = 1.0;
   // Metres a card moves in a full gust: crowns swing more toward the top;
@@ -270,13 +300,13 @@ export function patchFoliageMaterial(material: THREE.MeshStandardMaterial, uprig
         float foliageBack = clamp(0.3 - dot(normal, foliageSun) * 0.7, 0.0, 1.0);
         float foliageGlow = pow(clamp(dot(geometryViewDir, -foliageSun), 0.0, 1.0), 4.0);
         vec3 foliageSunLight = vec3(${(SUN_COLOR.r * SUN_INTENSITY).toFixed(4)}, ${(SUN_COLOR.g * SUN_INTENSITY).toFixed(4)}, ${(SUN_COLOR.b * SUN_INTENSITY).toFixed(4)}) * mix(${FOLIAGE_SHADE_LEAK.toFixed(2)}, 1.0, sunCascadeShadow);
-        reflectedLight.directDiffuse += foliageSunLight * BRDF_Lambert(material.diffuseColor * vec3(1.12, 1.18, 0.5))
+        reflectedLight.directDiffuse += foliageSunLight * BRDF_Lambert(material.diffuseColor * vec3(1.02, 1.16, 0.38))
           * foliageBack * (${FOLIAGE_THROUGH.toFixed(2)} + ${FOLIAGE_GLOW.toFixed(2)} * foliageGlow);
       }
       #endif
     `);
   };
-  material.customProgramCacheKey = () => `foliage-cards-v4-${upright ? 'upright' : 'sphere'}`;
+  material.customProgramCacheKey = () => `foliage-cards-v6-${upright ? 'upright' : 'sphere'}`;
 }
 
 /** Shadow pass for billboarded cards; the shadow map copies map and alphaTest in. */
@@ -284,6 +314,6 @@ export function foliageDepthMaterial(upright: boolean) {
   const material = new THREE.MeshDepthMaterial();
   if (upright) material.defines = { FOLIAGE_UPRIGHT: '' };
   material.onBeforeCompile = injectBillboard;
-  material.customProgramCacheKey = () => `foliage-cards-depth-v2-${upright ? 'upright' : 'sphere'}`;
+  material.customProgramCacheKey = () => `foliage-cards-depth-v3-${upright ? 'upright' : 'sphere'}`;
   return material;
 }

@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Sky as SkyMesh } from 'three/addons/objects/Sky.js';
 import * as THREE from 'three';
-import { installAerialPerspective } from './aerialPerspective';
+import { AERIAL_INSCATTER_GLSL, installAerialPerspective } from './aerialPerspective';
 import { SUN_COLOR, SUN_DIRECTION, SUN_INTENSITY } from './sunDirection';
 import { createSunCascades, installSunCascades, setCloudDrift, updateSunCascades } from './sunCascades';
 import { foliageWind } from './foliageCards';
 import { CLOUD_DRIFT_SPEED, CLOUD_SKY_GLSL, createCloudNoise } from './cloudField';
+import { createSkyAccumulator } from './skyAccumulator';
 
 export { SUN_DIRECTION };
 
@@ -59,13 +60,23 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
           texColor *= ( skyKnee + over / ( 1.0 + over / skyRange ) ) / skyLuma;
         }
         // Deepen the blue above the haze without tinting the sun.
-        float blue = smoothstep(0.01, 0.55, direction.y) * (1.0 - smoothstep(0.62, 1.0, cosTheta));
-        texColor *= mix(vec3(1.0), vec3(0.29, 0.47, 0.67), blue);
+        float blue = smoothstep(0.01, 0.55, direction.y) * (1.0 - smoothstep(0.3, 1.0, cosTheta));
+        texColor *= mix(vec3(1.0), vec3(0.30, 0.45, 0.69), blue);
+        // The analytic sky turns faintly green between the haze and the blue.
+        texColor *= mix(vec3(1.0, 0.95, 1.03), vec3(1.0), smoothstep(0.15, 0.6, direction.y));
         texColor += vec3(920.0, 782.0, 570.0) * sundisk * discIntensity;
         texColor = cloudSky(texColor, direction, vSunDirection, cosTheta);
-        gl_FragColor = vec4( texColor * ${SKY_EXPOSURE.toFixed(3)}, 1.0 );`)
-      .replace('void main() {', `uniform float discIntensity;\n${CLOUD_SKY_GLSL}\nvoid main() {`);
+        texColor *= ${SKY_EXPOSURE.toFixed(3)};
+        // The lowest sky is the same air the land fades into. Meet the
+        // distance haze there, so the horizon has no hard edge.
+        texColor = mix(texColor, aerialTint(direction, vec3(${HAZE.r.toFixed(4)}, ${HAZE.g.toFixed(4)}, ${HAZE.b.toFixed(4)})), exp(-max(direction.y, 0.0) * 17.0));
+        gl_FragColor = vec4( texColor, 1.0 );`)
+      .replace('void main() {', `uniform float discIntensity;\n${AERIAL_INSCATTER_GLSL}\n${CLOUD_SKY_GLSL}\nvoid main() {`);
+    mesh.material.vertexShader = 'uniform vec2 skyJitter;\n' + mesh.material.vertexShader
+      .replace('gl_Position.z = gl_Position.w;', 'gl_Position.xy += skyJitter * gl_Position.w;\ngl_Position.z = gl_Position.w;');
     const uniforms = mesh.material.uniforms;
+    uniforms.skyJitter = { value: new THREE.Vector2() };
+    uniforms.cloudStagger = { value: 0 };
     uniforms.sunPosition.value.copy(SUN);
     uniforms.turbidity.value = 6;
     uniforms.rayleigh.value = 2.2;
@@ -79,19 +90,15 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     uniforms.cloudNoiseVolume = { value: createCloudNoise() };
     return mesh;
   }, []);
-  // Integrate clouds on a smaller HDR buffer. The bilinear resolve averages
-  // neighbouring ray starts, leaving the foreground and HUD at native size.
+  // The clouds are integrated a quarter of the pixels at a time.
   const skyScene = useMemo(() => new THREE.Scene(), []);
-  const skyBuffer = useMemo(() => new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.HalfFloatType, depthBuffer: false,
-  }), []);
-  const viewport = useMemo(() => new THREE.Vector2(), []);
+  const skyImage = useMemo(createSkyAccumulator, []);
   useLayoutEffect(() => {
     const background = scene.background;
-    scene.background = mapMode ? HAZE : skyBuffer.texture;
+    scene.background = mapMode ? HAZE : skyImage.texture;
     return () => { scene.background = background; };
-  }, [scene, skyBuffer, mapMode]);
-  useEffect(() => () => skyBuffer.dispose(), [skyBuffer]);
+  }, [scene, skyImage, mapMode]);
+  useEffect(() => () => skyImage.dispose(), [skyImage]);
   useLayoutEffect(() => {
     // Bake the analytic sky once. No remote HDRI request or per-frame cube capture.
     // Add only on mount. A speculative render must never reparent the sky.
@@ -129,6 +136,7 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     if (mapMode) {
       setCloudDrift(cascades, 0);
       refit.current = true;
+      skyImage.reset();
       return;
     }
     const drift = 1 + (reducedMotion.matches ? 0 : clock.elapsedTime * CLOUD_DRIFT_SPEED);
@@ -139,16 +147,8 @@ export function BattlefieldLighting({ mapMode }: { mapMode: boolean }) {
     updateSunCascades(cascades, camera as THREE.PerspectiveCamera, frame.current++, refit.current);
     refit.current = false;
     // Run after camera controllers and before the composer (priority 1).
-    gl.getDrawingBufferSize(viewport);
-    skyBuffer.setSize(Math.max(1, Math.ceil(viewport.x * 0.55)), Math.max(1, Math.ceil(viewport.y * 0.55)));
     sky.position.copy(camera.position);
-    const target = gl.getRenderTarget();
-    gl.setRenderTarget(skyBuffer);
-    try {
-      gl.render(skyScene, camera);
-    } finally {
-      gl.setRenderTarget(target);
-    }
+    skyImage.render(gl, skyScene, camera as THREE.PerspectiveCamera, sky.material.uniforms.skyJitter, sky.material.uniforms.cloudStagger);
   }, 0.5);
 
   return <>
