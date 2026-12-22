@@ -25,6 +25,7 @@ import { generateBuildings, generateFarmlands, type FarmYard } from './landLayou
 import { isOnMainGround } from './navigation';
 import { planForceWaypoints } from './aiWaypoints';
 import { generateRandomOob, DEFAULT_OOB_SETTINGS, type OobGeneratorSettings } from './oobGenerator';
+import { getScenario, headingToRotation } from './scenarios';
 import { createBattleStats, decideOutcome, withHit, withOutcome, withShot, type BattleStats, type HitResult, type WeaponClass } from './battleStats';
 
 export type AmmoType = 'AP' | 'APC' | 'HE';
@@ -284,6 +285,7 @@ interface GameState {
   oobPlayerTankType: string;
   oobPlayerCamouflage: string | null;
   oobPlayerPosition: [number, number];
+  oobPlayerRotation: number;
   oobEnemies: OOBUnit[];
   oobAllies: OOBUnit[];
   oobAllyCountry: string;
@@ -292,6 +294,8 @@ interface GameState {
   oobPlacementMode: 'enemy' | 'ally' | null;
   /** Briefing line for a randomly generated order of battle; cleared by any edit. */
   oobBriefing: string | null;
+  /** The preset scenario laid out; cleared once its map or forces are changed. */
+  oobScenarioId: string | null;
   /** Settings for the random order of battle. */
   oobRandomSettings: OobGeneratorSettings;
 
@@ -308,6 +312,8 @@ interface GameState {
   setOobEnemyCountry: (country: string) => void;
   /** Replaces both forces with a balanced random order of battle on the current map. */
   randomizeOob: () => void;
+  /** Lays out a preset scenario (scenarios.ts): its map, both forces and the player's tank. */
+  loadScenario: (id: string) => void;
   setOobRandomSettings: (settings: Partial<OobGeneratorSettings>) => void;
   setGameScreen: (screen: GameScreen) => void;
   deployOob: () => void;
@@ -395,6 +401,11 @@ function generateWorld(mapSize: MapSize, seed: number) {
   // Hedges block sight (spotting.ts) and are drawn over the same runs.
   setActiveHedges(planHedgeRuns(farmlands, roadNetwork, buildings, seed + TREE_SEED_OFFSET, seed));
   return { roadNetwork, buildings, farmlands, trees, yards, forest };
+}
+
+/** The store fields a newly generated world replaces. */
+function worldState({ roadNetwork, buildings, farmlands, trees, yards }: ReturnType<typeof generateWorld>) {
+  return { roadNetwork, buildings, farmlands, trees, worldTrees: trees, yards };
 }
 
 const initialWorld = generateWorld('medium', GAME_CONFIG.world.seed);
@@ -644,6 +655,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   oobPlayerTankType: 'sherman',
   oobPlayerCamouflage: null,
   oobPlayerPosition: [0, 0] as [number, number],
+  oobPlayerRotation: 0,
   oobEnemies: [
     { id: uuidv4(), tankType: 'tiger', position: [80, 300] as [number, number], rotation: Math.PI },
     { id: uuidv4(), tankType: 'panzer3', position: [-120, 400] as [number, number], rotation: Math.PI },
@@ -659,13 +671,15 @@ export const useGameStore = create<GameState>((set, get) => ({
   oobSelectedUnitId: null,
   oobPlacementMode: null,
   oobBriefing: null,
+  oobScenarioId: null,
   oobRandomSettings: DEFAULT_OOB_SETTINGS,
 
   // OOB Editor actions
   // A different tank keeps the chosen scheme only if it can wear it.
   setOobPlayerTankType: (tankType) => set((state) => ({
     oobPlayerTankType: tankType,
-    oobBriefing: null,
+    // Confirming the tank already chosen changes nothing.
+    ...(tankType !== state.oobPlayerTankType ? { oobBriefing: null, oobScenarioId: null } : {}),
     oobPlayerCamouflage: getTankDef(tankType).camouflage.some((scheme) => scheme.id === state.oobPlayerCamouflage)
       ? state.oobPlayerCamouflage : null,
   })),
@@ -674,8 +688,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   addOobUnit: (side, tankType, position) => {
     const unit: OOBUnit = { id: uuidv4(), tankType, position, rotation: side === 'enemy' ? Math.PI : 0 };
     set((state) => side === 'enemy'
-      ? { oobEnemies: [...state.oobEnemies, unit], oobBriefing: null }
-      : { oobAllies: [...state.oobAllies, unit], oobBriefing: null }
+      ? { oobEnemies: [...state.oobEnemies, unit], oobBriefing: null, oobScenarioId: null }
+      : { oobAllies: [...state.oobAllies, unit], oobBriefing: null, oobScenarioId: null }
     );
   },
   removeOobUnit: (id) => set((state) => ({
@@ -683,12 +697,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     oobAllies: state.oobAllies.filter((u) => u.id !== id),
     oobSelectedUnitId: state.oobSelectedUnitId === id ? null : state.oobSelectedUnitId,
     oobBriefing: null,
+    oobScenarioId: null,
   })),
   updateOobUnit: (id, updates) => set((state) => ({
     oobEnemies: state.oobEnemies.map((u) => u.id === id ? { ...u, ...updates } : u),
     oobAllies: state.oobAllies.map((u) => u.id === id ? { ...u, ...updates } : u),
     // Moving or turning a tank keeps the briefing; changing the forces does not.
-    ...('tankType' in updates || 'wingman' in updates ? { oobBriefing: null } : {}),
+    ...('tankType' in updates || 'wingman' in updates ? { oobBriefing: null, oobScenarioId: null } : {}),
   })),
   setOobSelectedUnit: (id) => set({ oobSelectedUnitId: id, oobPlacementMode: null }),
   setOobPlacementMode: (mode) => set({ oobPlacementMode: mode, oobSelectedUnitId: null }),
@@ -723,11 +738,42 @@ export const useGameStore = create<GameState>((set, get) => ({
     const toOob = (position: [number, number]) => toOobPosition(position, state.mapSize);
     set({
       oobPlayerPosition: toOob(generated.playerPosition),
+      oobPlayerRotation: generated.playerRotation,
       oobAllies: generated.allies.map((unit) => ({ ...unit, position: toOob(unit.position) })),
       oobEnemies: generated.enemies.map((unit) => ({ ...unit, position: toOob(unit.position) })),
       oobSelectedUnitId: null,
       oobPlacementMode: null,
       oobBriefing: generated.summary,
+      oobScenarioId: null,
+    });
+  },
+  loadScenario: (id) => {
+    const scenario = getScenario(id);
+    if (!scenario) return;
+    const state = get();
+    const { mapSize, seed, player } = scenario;
+    // The map already on the table is kept: building one takes a moment.
+    const world = mapSize === state.mapSize && seed === state.worldSeed ? null : generateWorld(mapSize, seed);
+    const units = (groups: typeof scenario.enemies): OOBUnit[] => groups.flatMap((group) => group.positions.map((position) => ({
+      id: uuidv4(),
+      tankType: group.tankType,
+      camouflage: group.camouflage,
+      position: toOobPosition(position, mapSize),
+      rotation: headingToRotation(group.heading),
+      wingman: group.wingman,
+    })));
+    const layout = sanitizeOobLayout(mapSize, world?.buildings ?? state.buildings,
+      toOobPosition(player.position, mapSize), units(scenario.enemies), units(scenario.allies));
+    set({
+      ...(world ? { mapSize, worldSeed: seed, ...worldState(world) } : {}),
+      ...layout,
+      oobPlayerTankType: player.tankType,
+      oobPlayerCamouflage: null,
+      oobPlayerRotation: headingToRotation(player.heading),
+      oobSelectedUnitId: null,
+      oobPlacementMode: null,
+      oobBriefing: null,
+      oobScenarioId: id,
     });
   },
   setOobRandomSettings: (settings) => set((state) => ({ oobRandomSettings: { ...state.oobRandomSettings, ...settings } })),
@@ -746,6 +792,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const px = playerPosition[0] * mapScale;
     const pz = playerPosition[1] * mapScale;
     player.position = new Vector3(px, 0, pz);
+    player.rotation = state.oobPlayerRotation;
 
     // Create enemies
     const enemies: TankData[] = state.oobEnemies.map((u) => {
@@ -828,21 +875,21 @@ export const useGameStore = create<GameState>((set, get) => ({
     const { worldSeed, oobPlayerPosition, oobEnemies, oobAllies } = get();
     const world = generateWorld(size, worldSeed);
     const sanitized = sanitizeOobLayout(size, world.buildings, oobPlayerPosition, oobEnemies, oobAllies);
-    set({ mapSize: size, roadNetwork: world.roadNetwork, buildings: world.buildings, farmlands: world.farmlands, trees: world.trees, worldTrees: world.trees, yards: world.yards, ...sanitized });
+    set({ mapSize: size, ...worldState(world), ...sanitized, oobScenarioId: null });
   },
 
   setWorldSeed: (seed) => {
     const state = get();
     const world = generateWorld(state.mapSize, seed);
     const sanitized = sanitizeOobLayout(state.mapSize, world.buildings, state.oobPlayerPosition, state.oobEnemies, state.oobAllies);
-    set({ worldSeed: seed, roadNetwork: world.roadNetwork, buildings: world.buildings, farmlands: world.farmlands, trees: world.trees, worldTrees: world.trees, yards: world.yards, ...sanitized });
+    set({ worldSeed: seed, ...worldState(world), ...sanitized, oobScenarioId: null });
   },
 
   regenerateWorld: () => {
     const state = get();
     const world = generateWorld(state.mapSize, state.worldSeed);
     const sanitized = sanitizeOobLayout(state.mapSize, world.buildings, state.oobPlayerPosition, state.oobEnemies, state.oobAllies);
-    set({ roadNetwork: world.roadNetwork, buildings: world.buildings, farmlands: world.farmlands, trees: world.trees, worldTrees: world.trees, yards: world.yards, ...sanitized });
+    set({ ...worldState(world), ...sanitized });
   },
 
   selectPlayerTank: (tankType) => {

@@ -526,6 +526,66 @@ select:focus-visible {
   border-top: 1px solid var(--steel-edge);
 }
 
+.scenarios {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--steel-edge);
+}
+
+.scenarios__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 2px;
+}
+
+.scenario {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  padding: 9px 12px 10px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: var(--steel-raised);
+  text-align: left;
+}
+
+.scenario:hover {
+  background: var(--steel-edge);
+}
+
+.scenario[aria-pressed="true"] {
+  border-left-color: var(--brass-light);
+  background: var(--steel-edge);
+}
+
+.scenario strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.scenario span {
+  font-size: 14px;
+}
+
+.scenario time {
+  white-space: nowrap;
+}
+
+.scenario small {
+  color: var(--chalk-dim);
+  font-size: 13px;
+}
+
+.scenarios__situation {
+  max-width: 100ch;
+  /* Two lines, so the map keeps its size from one scenario to the next. */
+  min-height: 2lh;
+  margin: 0;
+  font-size: 15px;
+}
+
 .random-orders__fields {
   display: flex;
   flex-wrap: wrap;
