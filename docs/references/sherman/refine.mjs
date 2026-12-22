@@ -335,7 +335,12 @@ function deck() {
     Object.assign(part('radial-engine-access-door-'+side),{position:[s*.303,.846,-2.85],size:[.565,.715,.063],rotation:[-.113,0,0],shade:1.18});
     const eye = part(id+'rear-tow-eye');
     hull[hull.indexOf(eye)] = profile(eye.id,circle(.074,16),.064,[s*.504,.537,-2.945],undefined,.78,[circle(.041,16)]);
-    part(id+'underside-exhaust').position=[s*.704,.986,-2.894];
+    // The air cleaners fill the gap between the door hinges and the tracks, so
+    // the exhausts sit further in, under the deflector. Shared with the M4A1.
+    Object.assign(part(id+'rear-air-cleaner'),{position:[s*.738,1.07,-2.95],radiusTop:.1,radiusBottom:.1,height:.32});
+    Object.assign(part(id+'air-cleaner-bracket'),{position:[s*.738,.885,-2.92],size:[.2,.05,.2]});
+    hull.push(cylinder(id+'air-cleaner-cap',.108,.03,[s*.738,1.225,-2.95],.8));
+    Object.assign(part(id+'underside-exhaust'),{position:[s*.33,1.16,-2.94],radiusTop:.06,radiusBottom:.06,height:.2});
     hull.push(box(id+'rear-tow-lug',[.108,.088,.166],[s*.504,.596,-2.842],.85),
       box(id+'rear-door-hinge',[.098,.387,.09],[s*.578,.843,-2.871],.77,[-.113,0,0]),
       box(id+'door-latch',[.237,.06,.058],[s*.172,.897,-2.917],.71),
