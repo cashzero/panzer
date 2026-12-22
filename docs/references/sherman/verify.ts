@@ -82,7 +82,11 @@ for(const [side,nodes] of [['left',model.slots.tracksLeft],['right',model.slots.
 }
 assert.ok(Math.abs(after['plain-75mm-muzzle'].max[2]-(tank.mounts.turretOffset[2]+tank.mounts.gunPivotOffset[2]+tank.mounts.muzzleDistance))<1e-5,'Muzzle spawn aligned to bore exit');
 assert.ok(after['lower-hull-tub'].max[1]>=after['m4-welded-upper-hull'].min[1],'Hull sections must join');
+for(const id of ['rear-air-cleaner','air-cleaner-cap','air-cleaner-bracket']){
+  assert.ok(after['left-'+id].min[0]>after['left-batched-track-shoes'].max[0],'left '+id+' clears the track');
+  assert.ok(after['right-'+id].max[0]<after['right-batched-track-shoes'].min[0],'right '+id+' clears the track');
+}
 const errors=(b:Bounds)=>landmarks.map(([,ref,f])=>Math.abs(f(b)-ref));
 const mean=(xs:number[])=>xs.reduce((a,b)=>a+b,0)/xs.length;
-const report='# Sherman rendered landmark verification\n\nFixed cameras; pixels in the 1200 × 1800 Dyer drawing. Acceptance tolerance: 12 px (~80 mm), for game-scale proportions.\n\n| Landmark | Reference | Before | After | Final error |\n|---|---:|---:|---:|---:|\n'+landmarks.map(([n,r,f])=>`| ${n} | ${r} | ${f(before).toFixed(2)} | ${f(after).toFixed(2)} | ${Math.abs(f(after)-r).toFixed(2)} |`).join('\n')+`\n\n${landmarks.length}/${landmarks.length} pass. Mean error: ${mean(errors(before)).toFixed(2)} → ${mean(errors(after)).toFixed(2)} px. Maximum final error: ${Math.max(...errors(after)).toFixed(2)} px.\n\nSchema, circular 508 mm wheels, wheel/track contact, hull section continuity and muzzle/spawn alignment pass.\n`;
+const report='# Sherman rendered landmark verification\n\nFixed cameras; pixels in the 1200 × 1800 Dyer drawing. Acceptance tolerance: 12 px (~80 mm), for game-scale proportions.\n\n| Landmark | Reference | Before | After | Final error |\n|---|---:|---:|---:|---:|\n'+landmarks.map(([n,r,f])=>`| ${n} | ${r} | ${f(before).toFixed(2)} | ${f(after).toFixed(2)} | ${Math.abs(f(after)-r).toFixed(2)} |`).join('\n')+`\n\n${landmarks.length}/${landmarks.length} pass. Mean error: ${mean(errors(before)).toFixed(2)} → ${mean(errors(after)).toFixed(2)} px. Maximum final error: ${Math.max(...errors(after)).toFixed(2)} px.\n\nSchema, circular 508 mm wheels, wheel/track contact, hull section continuity, air cleaner/track clearance and muzzle/spawn alignment pass.\n`;
 fs.writeFileSync(new URL('./measurements.md',import.meta.url),report);console.log(report);

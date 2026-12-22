@@ -52,4 +52,4 @@ Fixed cameras; pixels in the 1200 × 1800 Dyer drawing. Acceptance tolerance: 12
 
 45/45 pass. Mean error: 11.71 → 1.18 px. Maximum final error: 8.32 px.
 
-Schema, circular 508 mm wheels, wheel/track contact, hull section continuity and muzzle/spawn alignment pass.
+Schema, circular 508 mm wheels, wheel/track contact, hull section continuity, air cleaner/track clearance and muzzle/spawn alignment pass.

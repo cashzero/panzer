@@ -81,6 +81,11 @@ Final key dimensions: upper hull width 2.68 m, track outside width 2.621 m,
 1.98 m main hull deck, 2.00 m turret mount, 2.75 m turret roof, 2.295 m gun axis,
 and level muzzle at Z=2.95 m. Dimensions exclude the roof MG and antenna.
 
+On 2026-12-23 the rear air cleaners, which reached about 0.14 m into the
+tracks, were narrowed to 0.2 m and moved to X ±0.738, between the engine door
+hinges and the tracks. The exhausts moved in to X ±0.33 under the deflector.
+The M4A1 uses the same layout.
+
 The December pass only updates the render model. It preserves `tank.json`,
 including the existing approximate collision boxes, and the gun slot.
 The merged and authored render paths were checked at near and far range
