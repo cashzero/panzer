@@ -106,18 +106,32 @@ test('frontal hits land on the glacis, rotor shield and differential', () => {
   for (const x of range(-0.7, 0.7, 0.1)) for (const y of range(0.6, 1.2, 0.05)) expectPlate(`differential ${x.toFixed(1)},${y.toFixed(2)}`, [x, y, 10], [0, 0, -1], 108, 'hull', 0, 0.12);
 });
 
+// Height of the hull top along Z, read from the rendered hull profile.
+const hullNode = model.slots.hull.find(n => n.id === 'm4a2-large-hatch-welded-hull');
+assert.ok(hullNode?.type === 'extrude');
+const [deckFront, deckRear] = hullNode.shape.outline.slice(2, 4).map(([x, y]) => ({z: -x, y}));
+const hullTop = (z: number) => z >= deckFront.z ? deckFront.y : deckFront.y + (z - deckFront.z) * (deckFront.y - deckRear.y) / (deckFront.z - deckRear.z);
+
 test('side and rear hits follow the hull plates', () => {
   for (const side of [-1, 1]) {
     // Appliqué covers the fighting compartment; the engine bay keeps the 38 mm plate.
-    for (const z of range(-2.75, -1.0, 0.05)) for (const y of range(1.36, 1.6, 0.04)) expectPlate(`engine side ${side} ${z.toFixed(2)},${y.toFixed(2)}`, [side * 10, y, z], [-side, 0, 0], 38, 'hull');
-    for (const z of range(-0.85, 1.7, 0.05)) for (const y of range(1.36, 2.04, 0.04)) expectPlate(`side ${side} ${z.toFixed(2)},${y.toFixed(2)}`, [side * 10, y, z], [-side, 0, 0], 76, 'hull');
+    for (const z of range(-2.75, -1.0, 0.05)) for (const y of range(1.36, hullTop(z) - 0.05, 0.04)) expectPlate(`engine side ${side} ${z.toFixed(2)},${y.toFixed(2)}`, [side * 10, y, z], [-side, 0, 0], 38, 'hull');
+    for (const z of range(-0.85, 1.7, 0.05)) for (const y of range(1.36, hullTop(z) - 0.035, 0.04)) expectPlate(`side ${side} ${z.toFixed(2)},${y.toFixed(2)}`, [side * 10, y, z], [-side, 0, 0], 76, 'hull');
+    // The stepped side boxes must not stand above the sloping deck.
+    for (const z of range(-2.75, 0, 0.05)) assert.equal(shoot([side * 10, hullTop(z) + 0.05, z], [-side, 0, 0]).armour, null, `ghost armour above the deck at ${z.toFixed(2)}`);
+  }
+  for (const x of range(-0.8, 0.8, 0.1)) for (const y of range(1.08, 1.3, 0.04)) {
+    const hit = shoot([x, y, -10], [0, 0, 1]).armour;
+    assert.equal(hit?.plateInfo.name, 'Rear Plate Apron', `apron ${x.toFixed(1)},${y.toFixed(2)}`);
+    assert.equal(hit.plateInfo.armorThickness, 38);
   }
   for (const x of range(-1.3, 1.3, 0.1)) for (const y of range(1.36, 1.6, 0.06)) expectPlate(`rear upper ${x.toFixed(1)},${y.toFixed(2)}`, [x, y, -10], [0, 0, 1], 38, 'hull', 0, 0.06);
 });
 
 test('plunging hits land on the roof and engine deck', () => {
   for (const x of range(-1.2, 1.2, 0.2)) {
-    for (const z of [1.6, -1.6, -2.0, -2.6]) {
+    for (const z of [1.6, -1.2, -1.6, -2.0, -2.6]) {
+      if (z === -1.2 && Math.abs(x) < 1) continue; // under the bustle
       const hit = expectPlate(`top ${x.toFixed(1)},${z}`, [x, 10, z], [0, -1, 0], 19, 'hull', 0, 0.05);
       assert.match(hit.plateInfo.name, /Roof|Deck/);
     }
