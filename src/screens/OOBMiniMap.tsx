@@ -303,6 +303,7 @@ export function OOBMiniMap({ onReady }: { onReady: () => void }) {
   const oobEnemies = useGameStore((s) => s.oobEnemies);
   const oobAllies = useGameStore((s) => s.oobAllies);
   const playerPos = useGameStore((s) => s.oobPlayerPosition);
+  const playerRotation = useGameStore((s) => s.oobPlayerRotation);
   const selectedId = useGameStore((s) => s.oobSelectedUnitId);
   const placementMode = useGameStore((s) => s.oobPlacementMode);
   const mapSize = useGameStore((s) => s.mapSize);
@@ -326,7 +327,7 @@ export function OOBMiniMap({ onReady }: { onReady: () => void }) {
 
         <OOBMarker
           position={[playerPos[0] * mapScale, playerPos[1] * mapScale]}
-          rotation={0}
+          rotation={playerRotation}
           color={PENCIL_BLUE}
           isSelected={selectedId === 'player'}
           isPlayer

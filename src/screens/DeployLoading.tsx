@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGameStore } from '../store';
+import { getScenario } from '../scenarios';
 import { ArmourSymbol } from './menuParts';
 
 /** Frames the battle scene draws behind the loading screen before it lifts; the first ones compile shaders and fill buffers. */
@@ -19,6 +20,7 @@ export function DeployLoading({ active }: { active: boolean }) {
   const mapSize = useGameStore((s) => s.mapSize);
   const allyCount = useGameStore((s) => s.oobAllies.length) + 1;
   const enemyCount = useGameStore((s) => s.oobEnemies.length);
+  const scenario = getScenario(useGameStore((s) => s.oobScenarioId));
   const [shown, setShown] = useState(active);
 
   // Deploy once this screen is on glass: the frame callback runs before the
@@ -56,8 +58,8 @@ export function DeployLoading({ active }: { active: boolean }) {
   return (
     <div className={`deploy-loading${active ? '' : ' is-leaving'}`} role="status" aria-live="polite" aria-busy={active}>
       <div className="deploy-loading__sheet">
-        <p className="deploy-loading__kicker">Movement order</p>
-        <h1 className="deploy-loading__title">Moving up</h1>
+        <p className="deploy-loading__kicker">{scenario ? `${scenario.place}, ${scenario.date}` : 'Movement order'}</p>
+        <h1 className="deploy-loading__title">{scenario ? scenario.title : 'Moving up'}</h1>
         <div className="deploy-loading__forces">
           <span><ArmourSymbol side="friendly" size={30} /> {allyCount} {allyCount === 1 ? 'tank' : 'tanks'}</span>
           <span className="deploy-loading__versus">against</span>

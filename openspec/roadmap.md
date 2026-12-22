@@ -18,16 +18,16 @@ Player-facing validation:
 
 ### Feature 1.1: Scenario / Mission System [L]
 
-Objective: give battles objectives and authored order-of-battle setups, built on the existing order-of-battle editor rather than arcade waves.
+Objective: give battles objectives beyond destroying the enemy force, built on the preset scenarios (`src/scenarios.ts`) rather than arcade waves.
 
 Implementation tasks:
-- [ ] Create `src/missions.ts` defining scenarios: fixed order of battle, map seed and size, objectives (destroy, hold a grid square, break through, withdraw) and optional timed reinforcements
-- [ ] Add mission selection and briefing screens (`src/screens/MissionSelect.tsx`, `src/screens/MissionBrief.tsx`) routed from `App.tsx`
+- [ ] Add objectives to `src/scenarios.ts` (destroy, hold a grid square, break through, withdraw) and optional timed reinforcements
+- [ ] Show the objectives in `OOBScenarioPanel.tsx` with the situation
 - [ ] Evaluate objectives in `store.ts` alongside the existing victory/defeat decision; show them in `BattleDebrief.tsx`
 - [ ] Spawn reinforcements from mission data and remove the legacy `spawnEnemy` store action
 
 Player-facing validation:
-- [ ] The game flows cleanly from mission selection through briefing, battle, and an after-action report that grades the objectives
+- [ ] The game flows cleanly from choosing a scenario through its briefing, battle, and an after-action report that grades the objectives
 
 ---
 

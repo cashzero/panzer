@@ -8,7 +8,7 @@ A browser WW2 tank battle simulator (React 19, Three.js / React Three Fiber, Zus
 - **Combat**: OBB armour plates, angle-based effective armour, ricochets above 70°, range-based penetration falloff, zeroed gunner sight with drop compensation.
 - **AI**: role-based enemy and allied AI with spotting, navigation around forests, and commandable wingmen (stances, fire control, waypoints).
 - **World**: seeded roads, villages, farms, fields, forests and hedgerows; blade grass and physical-scale effects.
-- **Tools**: order-of-battle planner with random force generator, and a standalone tank editor (`tank-editor.html`).
+- **Tools**: order-of-battle planner with preset historical scenarios and a random force generator, and a standalone tank editor (`tank-editor.html`).
 
 ## Run
 

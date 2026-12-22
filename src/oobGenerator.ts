@@ -25,6 +25,7 @@ export interface GeneratedUnit {
 export interface GeneratedOob {
   /** World metres. */
   playerPosition: [number, number];
+  playerRotation: number;
   allies: GeneratedUnit[];
   enemies: GeneratedUnit[];
   /** One line for the player: period, odds and approach. */
@@ -133,6 +134,19 @@ function timeToDestroy(force: Fighter[], opponents: Fighter[]): number {
 function forceOdds(allies: Fighter[], enemies: Fighter[]): number {
   if (enemies.length === 0) return 0;
   return timeToDestroy(allies, enemies) / timeToDestroy(enemies, allies);
+}
+
+/** The balance of a fight in words, from the odds (enemy strength over allied). */
+function describeOdds(odds: number): string {
+  return odds > 1.9 ? 'heavily outmatched' : odds > 1.25 ? 'enemy stronger'
+    : odds < 0.75 ? 'odds in your favour' : 'even odds';
+}
+
+/** The balance of two given forces, weighed the way the random ones are. */
+export function assessForces(playerTankType: string, allies: { tankType: string }[], enemies: { tankType: string }[]) {
+  const fighter = (unit: { tankType: string }): Fighter => ({ type: unit.tankType });
+  const odds = forceOdds([{ type: playerTankType, bonus: PLAYER_BONUS }, ...allies.map(fighter)], enemies.map(fighter));
+  return { odds, balance: describeOdds(odds) };
 }
 
 /**
@@ -487,14 +501,12 @@ export function generateRandomOob(input: OobGeneratorInput): GeneratedOob {
     }));
   });
 
-  const odds = composition.odds;
-  const balance = odds > 1.9 ? 'heavily outmatched' : odds > 1.25 ? 'enemy stronger'
-    : odds < 0.75 ? 'odds in your favour' : 'even odds';
+  const balance = describeOdds(composition.odds);
   const compass = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
   // +Z is south on the map sheet; the enemy lies along `forward`.
   const heading = Math.atan2(forward[0], -forward[1]);
   const towards = compass[Math.round(((heading + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8];
   const summary = `${composition.winter ? 'Winter ' : ''}${composition.year} · ${allies.length + 1} v ${enemies.length} · ${balance} · enemy ${(separation / 1000).toFixed(1)} km to the ${towards}`;
 
-  return { playerPosition, allies, enemies, summary };
+  return { playerPosition, playerRotation: facingEnemy, allies, enemies, summary };
 }

@@ -8,6 +8,7 @@ import { DataPlate } from './menuParts';
 import { OOBTankList } from './OOBTankList';
 import { OOBMiniMap } from './OOBMiniMap';
 import { OOBRandomPanel } from './OOBRandomPanel';
+import { OOBScenarioPanel } from './OOBScenarioPanel';
 import { PreviewStudio } from './PreviewStudio';
 import * as THREE from 'three';
 import { getCamouflageScheme } from '../tanks/core/camouflage';
@@ -32,7 +33,9 @@ export function OOBEditor({ showPreview, onMapReady }: { showPreview: boolean; o
   const setWorldSeed = useGameStore((s) => s.setWorldSeed);
   const regenerateWorld = useGameStore((s) => s.regenerateWorld);
   const requestDeploy = useGameStore((s) => s.requestDeploy);
-  const [randomOpen, setRandomOpen] = useState(false);
+  // One panel at a time: both together would squeeze the map.
+  const [panel, setPanel] = useState<'scenarios' | 'random' | null>(null);
+  const togglePanel = (name: 'scenarios' | 'random') => setPanel(panel === name ? null : name);
   const setGameScreen = useGameStore((s) => s.setGameScreen);
 
   const [hoveredPlate, setHoveredPlate] = useState<PlateHoverInfo | null>(null);
@@ -71,6 +74,10 @@ export function OOBEditor({ showPreview, onMapReady }: { showPreview: boolean; o
       <header className="orders__head">
         <h1>Order of battle</h1>
         <div className="orders__settings">
+          <button type="button" className="plain-button" aria-pressed={panel === 'scenarios'} aria-expanded={panel === 'scenarios'}
+            onClick={() => togglePanel('scenarios')}>
+            Scenarios
+          </button>
           <div className="map-size" role="group" aria-label="Battlefield size">
             {(['medium', 'large'] as MapSize[]).map((size) => (
               <button key={size} type="button" aria-pressed={mapSize === size} onClick={() => setMapSize(size)}>
@@ -95,12 +102,13 @@ export function OOBEditor({ showPreview, onMapReady }: { showPreview: boolean; o
               Rebuild
             </button>
           </form>
-          <button type="button" className="plain-button" aria-pressed={randomOpen} aria-expanded={randomOpen}
-            onClick={() => setRandomOpen(!randomOpen)}>
+          <button type="button" className="plain-button" aria-pressed={panel === 'random'} aria-expanded={panel === 'random'}
+            onClick={() => togglePanel('random')}>
             Random forces
           </button>
         </div>
-        {randomOpen && <OOBRandomPanel />}
+        {panel === 'scenarios' && <OOBScenarioPanel />}
+        {panel === 'random' && <OOBRandomPanel />}
       </header>
 
       <div className="orders__table">
